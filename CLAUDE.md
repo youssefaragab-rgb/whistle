@@ -21,13 +21,23 @@ If the owner asks for a brand change, update the design system first, then `bran
 
 ## Website
 
-Run `node website/server.js`, then open http://localhost:3005.
+Run `npm start`, then open http://localhost:3005. Run the tests with `npm test`. See README.md for all commands.
+
+## Server rules (real accounts and data)
+
+- The server in `website/src/` decides everything: who may see or change what, and the booking rules (`rules.js`). Pages only display; never trust the browser.
+- Every query is limited to the signed-in person's league. A new feature that reads or writes data needs a test showing another league cannot reach it.
+- No downloaded packages. Node's built-in SQLite, crypto and test runner cover Phase 1. Ask the owner before adding a dependency.
+- Database changes go in a new numbered entry at the end of `MIGRATIONS` in `db.js`. Never edit an old one.
+- Never commit anything in `data/`, and never print passwords, tokens or invitation links into logs.
+- Passwords and tokens are stored only as hashes. Pages may load only their own files and the Google fonts (see the Content-Security-Policy in `http.js`).
+- Run `npm test` before every commit. All tests must pass.
 
 ## Website structure and UI rules
 
 - `app.css` holds all layout and component styles. Reuse its classes; do not add inline colors.
-- `ui.js` has the shared sidebar, icons, side sheet, and pop-up messages. `store.js` has the shared sample data, saved in the browser.
-- Each page has one script: `games.js`, `home.js`, `availability.js`, `pay.js` (all in `website/public/`).
+- `client.js` talks to the server, `common.js` has icons and formatting, `ui.js` has the signed-in frame (sidebar, side sheet, pop-up messages).
+- Each page has one script: `games.js`, `referees.js` (assignor), `home.js`, `availability.js`, `pay.js` (referee), and `login.js` / `invite.js` for signing in and joining.
 - Buttons and inputs are at least 44px tall. Pages must work at 375px wide and by keyboard.
 - Features that do not exist yet are labelled "Soon", never shown as working.
 - Escape anything a person types with `esc()` before showing it.
@@ -36,3 +46,5 @@ Run `node website/server.js`, then open http://localhost:3005.
 ## Hosting
 
 The site runs as a macOS background service (`~/Library/LaunchAgents/com.whistle.site.plist`, label `com.whistle.site`) on http://localhost:3005. It starts at login and restarts if it stops. After editing `website/server.js`, restart it with `launchctl kickstart -k gui/$(id -u)/com.whistle.site`. Page and script edits show on refresh. Logs: `~/Library/Logs/whistle-site.log`. Do not start a second server on port 3005.
+
+A second service, `com.whistle.backup`, saves a database backup every day at 3:00 AM into `data/backups/`. Logs: `~/Library/Logs/whistle-backup.log`.

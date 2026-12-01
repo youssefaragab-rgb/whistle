@@ -12,17 +12,24 @@
 ## Done
 
 - Brand: logo (yellow and red cards), colors, fonts, mobile app icon
-- Website: Games, Home, Availability and Pay pages, working on desktop and phone
-- Demo data shared across pages and saved in the browser
+- Website: Games, Home, Availability, Pay and Referees pages, working on desktop and phone
 - Site runs as a background service at http://localhost:3005
 
-## Phase 1: Foundation
+## Phase 1: Foundation (done)
 
-1. Database instead of browser storage
-2. Accounts and roles (assignor, referee), with email invites
-3. Conflict and availability rules enforced on the server
-4. Every record belongs to a league
-5. Automated tests for the rules, and database backups
+1. SQLite database (built into Node, no packages) replaces browser storage
+2. Accounts and roles (assignor, referee); referees join through an emailed invitation link
+3. Conflict and availability rules enforced on the server, with 34 automated tests
+4. Every record belongs to a league, and leagues cannot see each other
+5. Daily database backups (3:00 AM, newest 14 kept in `data/backups`)
+
+**Known gaps from Phase 1**
+
+- Email is not delivered yet. Invitations are saved to `data/outbox.jsonl` and the assignor is shown the link to send by hand. A real email service plugs into `website/src/mail.js`.
+- Backups are on the same disk as the database. Add an off-computer copy before going live.
+- No password reset yet. No way to deactivate a referee from the site yet.
+- Pay page shows only fees for confirmed games. Real pay tracking is Phase 2.
+- The first assignor of a league is created from the command line.
 
 ## Phase 2: Core workflow
 
