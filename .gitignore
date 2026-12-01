@@ -1,0 +1,19 @@
+# Mac and editor files
+.DS_Store
+
+# Local settings, secrets and logs. Never commit these.
+.claude/settings.local.json
+.env
+.env.*
+*.log
+node_modules/
+
+# Old copy of the site from before the redesign. Git history replaces it.
+website-before-redesign/
+
+# Personal practice scripts that are not part of Whistle
+\# Compund_annually.py
+\# Leson_02.py
+Leson_02.swift
+Refplatform1.py
+Running.py

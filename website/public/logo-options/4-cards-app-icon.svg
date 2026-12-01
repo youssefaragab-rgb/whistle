@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Whistle app icon">
+<!-- Full square on purpose: phones round the corners themselves. The art stays in the center so it is not cropped. -->
+<rect width="1024" height="1024" fill="#0f2342"/>
+<g transform="translate(182.750 181.250) scale(10.500)">
+<rect x="10" y="9" width="30" height="43" rx="6" fill="#f5c518" transform="rotate(-14 25 30)"/>
+<rect x="23" y="11" width="32" height="45" rx="6" fill="#c8102e" stroke="#0f2342" stroke-width="2.500" transform="rotate(9 39 33)"/>
+<path fill="#fff" d="M37 27H50a1.500 1.500 0 0 1 1.500 1.500v5A1.500 1.500 0 0 1 50 35H45.500A9 9 0 1 1 37 27Z"/>
+<circle cx="37" cy="36" r="3.300" fill="#c8102e"/>
+</g>
+</svg>

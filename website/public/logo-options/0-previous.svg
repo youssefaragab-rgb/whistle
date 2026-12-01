@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Whistle">
+<rect width="64" height="64" rx="14" fill="#c8102e"/>
+<path fill="#fff" d="M26 24H53a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H40.700A15 15 0 1 1 26 24Z"/>
+<circle cx="26" cy="39" r="6" fill="#c8102e"/>
+<path d="M20 18l-4-6.500M29 17.500l1-8" stroke="#fff" stroke-width="3.500" stroke-linecap="round"/>
+</svg>
