@@ -1,0 +1,348 @@
+// The server's answers to the website: sign in, invitations, games, offers and availability.
+// Every route says who may use it. People only ever reach data from their own league.
+const auth = require('./auth');
+const rules = require('./rules');
+const { HttpError, sendJson, readJson } = require('./http');
+const { transaction } = require('./db');
+const { inviteEmail } = require('./mail');
+
+const INVITE_DAYS = 7;
+const UNDO_SECONDS = 60;
+const ROLE_ORDER = "CASE s.role WHEN 'CR' THEN 1 WHEN 'AR1' THEN 2 ELSE 3 END";
+
+function createApi({ db, config, mail, now = () => Date.now() }) {
+  const loginLimiter = auth.createLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
+  const loginIpLimiter = auth.createLimiter({ limit: 40, windowMs: 15 * 60 * 1000 });
+  const inviteLimiter = auth.createLimiter({ limit: 30, windowMs: 15 * 60 * 1000 });
+  const routes = [];
+
+  function route(method, pattern, access, handler) {
+    const keys = [];
+    const regex = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, key) => { keys.push(key); return '([^/]+)'; })}$`);
+    routes.push({ method, regex, keys, access, handler });
+  }
+
+  /* ---------- input checks ---------- */
+  const text = (value, label, { max, min = 1, optional = false } = {}) => {
+    if (value === undefined || value === null || value === '') {
+      if (optional) return '';
+      throw new HttpError(400, `${label} is required.`);
+    }
+    if (typeof value !== 'string') throw new HttpError(400, `${label} must be text.`);
+    const clean = value.trim();
+    if (clean.length < min) throw new HttpError(400, `${label} is required.`);
+    if (clean.length > max) throw new HttpError(400, `${label} must be ${max} characters or fewer.`);
+    return clean;
+  };
+  const whole = (value, label, { min, max }) => {
+    if (!Number.isInteger(value) || value < min || value > max) throw new HttpError(400, `${label} is not valid.`);
+    return value;
+  };
+  const email = (value) => {
+    const clean = text(value, 'Email', { max: 254 }).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) throw new HttpError(400, 'Enter a valid email address.');
+    return clean;
+  };
+  const id = (value) => {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 1) throw new HttpError(404, 'Not found.');
+    return n;
+  };
+
+  /* ---------- shared lookups ---------- */
+  const publicUser = (user) => ({ id: user.id, name: user.name, email: user.email, role: user.role, level: user.level, league: user.league_name });
+
+  // Games a person already holds (offered or confirmed), used to find clashes.
+  const heldGames = (userId) => db.prepare(`SELECT g.* FROM slots s JOIN games g ON g.id = s.game_id
+    WHERE s.user_id = ? AND s.status IN ('offered', 'confirmed')`).all(userId);
+  const availabilityFor = (userId, date) => db.prepare('SELECT * FROM availability WHERE user_id = ? AND date = ?').get(userId, date) || null;
+  const whyBlocked = (userId, game) => rules.blocker({ game, otherGames: heldGames(userId), availability: availabilityFor(userId, game.date) });
+
+  function slotForLeague(slotId, leagueId) {
+    const slot = db.prepare(`SELECT s.*, g.league_id, g.date, g.start_min FROM slots s JOIN games g ON g.id = s.game_id
+      WHERE s.id = ? AND g.league_id = ?`).get(slotId, leagueId);
+    if (!slot) throw new HttpError(404, 'That slot was not found.');
+    return slot;
+  }
+
+  // Records who held a slot before this change, so the person who made it can undo within a minute.
+  function changeSlot(slot, actorId, userId, status) {
+    db.prepare(`UPDATE slots SET user_id = ?, status = ?, undo_user_id = ?, undo_status = ?, undo_by = ?, undo_until = ? WHERE id = ?`)
+      .run(userId, status, slot.user_id, slot.status, actorId, now() + UNDO_SECONDS * 1000, slot.id);
+  }
+
+  // Builds the games a person is allowed to see, with each slot's referee and any clash.
+  function gamesView(leagueId, { onlyUserId = null } = {}) {
+    const games = db.prepare('SELECT * FROM games WHERE league_id = ? ORDER BY date, start_min, id').all(leagueId);
+    const slots = db.prepare(`SELECT s.*, u.name AS ref_name FROM slots s JOIN games g ON g.id = s.game_id
+      LEFT JOIN users u ON u.id = s.user_id WHERE g.league_id = ? ORDER BY s.game_id, ${ROLE_ORDER}`).all(leagueId);
+    const held = new Map();
+    const open = (userId) => {
+      if (!held.has(userId)) held.set(userId, heldGames(userId));
+      return held.get(userId);
+    };
+    const view = [];
+    for (const game of games) {
+      const mine = slots.filter((s) => s.game_id === game.id);
+      if (onlyUserId && !mine.some((s) => s.user_id === onlyUserId && s.status !== 'open')) continue;
+      view.push({
+        id: game.id, date: game.date, start: game.start_min, home: game.home, away: game.away, level: game.level,
+        venue: game.venue, field: game.field, miles: game.miles,
+        slots: mine.filter((s) => !onlyUserId || s.user_id === onlyUserId).map((s) => {
+          const conflict = s.user_id && s.status !== 'open'
+            ? rules.blocker({ game, otherGames: open(s.user_id), availability: availabilityFor(s.user_id, game.date) }) : '';
+          return { id: s.id, role: s.role, status: s.status, fee: rules.FEES[s.role], conflict,
+            ref: s.user_id ? { id: s.user_id, name: s.ref_name } : null };
+        }),
+      });
+    }
+    return view;
+  }
+
+  /* ---------- sign in and out ---------- */
+  function startSession(res, userId) {
+    const token = auth.createSession(db, userId, now());
+    res.setHeader('Set-Cookie', auth.sessionCookie(token, { secure: config.secureCookies }));
+  }
+
+  route('POST', '/api/login', 'none', async ({ body, ip, res }) => {
+    const address = email(body.email);
+    const password = typeof body.password === 'string' ? body.password : '';
+    const wait = Math.max(loginLimiter.hit(`${ip}|${address}`, now()), loginIpLimiter.hit(ip, now()));
+    if (wait) throw new HttpError(429, `Too many tries. Wait ${Math.ceil(wait / 60)} minute${wait > 60 ? 's' : ''} and try again.`);
+    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(address);
+    const ok = auth.verifyPassword(password.slice(0, 200), user ? user.password_hash : auth.DUMMY_HASH);
+    if (!user || !user.active || !ok) throw new HttpError(401, 'Wrong email or password.');
+    loginLimiter.clear(`${ip}|${address}`);
+    startSession(res, user.id);
+    const league = db.prepare('SELECT name FROM leagues WHERE id = ?').get(user.league_id);
+    return { user: publicUser({ ...user, league_name: league.name }) };
+  });
+
+  route('POST', '/api/logout', 'none', async ({ token, res }) => {
+    if (token) auth.endSession(db, token);
+    res.setHeader('Set-Cookie', auth.clearCookie({ secure: config.secureCookies }));
+    return { ok: true };
+  });
+
+  route('GET', '/api/me', 'any', async ({ user }) => ({ user: publicUser(user) }));
+
+  route('GET', '/api/summary', 'any', async ({ user }) => (user.role === 'assignor'
+    ? { openSlots: db.prepare(`SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE g.league_id = ? AND s.status = 'open'`).get(user.league_id).n }
+    : { offers: db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status = 'offered'`).get(user.id).n }));
+
+  /* ---------- invitations ---------- */
+  const inviteLink = (token) => `${config.baseUrl}/invite/${token}`;
+  const pendingInvite = (token) => db.prepare(`SELECT i.*, l.name AS league_name, u.name AS inviter_name FROM invites i
+    JOIN leagues l ON l.id = i.league_id LEFT JOIN users u ON u.id = i.invited_by
+    WHERE i.token_hash = ? AND i.accepted_at IS NULL AND i.expires_at > ?`).get(auth.fingerprint(token), now());
+
+  async function issueInvite({ inviter, address, name, role }) {
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(address)) throw new HttpError(409, 'That email already has an account.');
+    const token = auth.newToken();
+    const expiresAt = now() + INVITE_DAYS * 86400000;
+    const invite = transaction(db, () => {
+      // A new invitation replaces any earlier unused one for the same email.
+      db.prepare('DELETE FROM invites WHERE league_id = ? AND email = ? AND accepted_at IS NULL').run(inviter.league_id, address);
+      const result = db.prepare(`INSERT INTO invites (league_id, email, name, role, token_hash, invited_by, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .run(inviter.league_id, address, name, role, auth.fingerprint(token), inviter.id, expiresAt);
+      return { id: Number(result.lastInsertRowid), email: address, name, role, expiresAt };
+    });
+    const link = inviteLink(token);
+    await mail.send({ to: address, ...inviteEmail({ name, inviterName: inviter.name, leagueName: inviter.league_name, link, role }) });
+    // Until a real email service is connected, the link is shown to the assignor so they can pass it on.
+    return { invite, emailSent: mail.delivers, ...(mail.delivers ? {} : { devLink: link }) };
+  }
+
+  route('POST', '/api/invites', 'assignor', async ({ body, user }) => {
+    const role = body.role === undefined ? 'referee' : body.role;
+    if (!['referee', 'assignor'].includes(role)) throw new HttpError(400, 'Role must be referee or assignor.');
+    return { status: 201, data: await issueInvite({ inviter: user, address: email(body.email), name: text(body.name, 'Name', { max: 80 }), role }) };
+  });
+
+  route('POST', '/api/invites/:id/resend', 'assignor', async ({ params, user }) => {
+    const old = db.prepare('SELECT * FROM invites WHERE id = ? AND league_id = ? AND accepted_at IS NULL').get(id(params.id), user.league_id);
+    if (!old) throw new HttpError(404, 'That invitation was not found.');
+    return issueInvite({ inviter: user, address: old.email, name: old.name, role: old.role });
+  });
+
+  route('DELETE', '/api/invites/:id', 'assignor', async ({ params, user }) => {
+    const result = db.prepare('DELETE FROM invites WHERE id = ? AND league_id = ? AND accepted_at IS NULL').run(id(params.id), user.league_id);
+    if (!result.changes) throw new HttpError(404, 'That invitation was not found.');
+    return { ok: true };
+  });
+
+  route('GET', '/api/invites/:token', 'none', async ({ params, ip }) => {
+    if (inviteLimiter.hit(ip, now())) throw new HttpError(429, 'Too many tries. Wait a few minutes.');
+    const invite = pendingInvite(params.token);
+    if (!invite) throw new HttpError(404, 'This invitation is not valid or has expired.');
+    return { invite: { email: invite.email, name: invite.name, role: invite.role, league: invite.league_name, invitedBy: invite.inviter_name } };
+  });
+
+  route('POST', '/api/invites/:token/accept', 'none', async ({ params, body, ip, res }) => {
+    if (inviteLimiter.hit(ip, now())) throw new HttpError(429, 'Too many tries. Wait a few minutes.');
+    const invite = pendingInvite(params.token);
+    if (!invite) throw new HttpError(404, 'This invitation is not valid or has expired.');
+    const name = body.name === undefined ? invite.name : text(body.name, 'Name', { max: 80 });
+    const problem = auth.checkPassword(body.password, invite.email);
+    if (problem) throw new HttpError(400, problem);
+    const userId = transaction(db, () => {
+      if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(invite.email)) throw new HttpError(409, 'That email already has an account.');
+      const result = db.prepare('INSERT INTO users (league_id, email, name, role, password_hash) VALUES (?, ?, ?, ?, ?)')
+        .run(invite.league_id, invite.email, name, invite.role, auth.hashPassword(body.password));
+      db.prepare(`UPDATE invites SET accepted_at = datetime('now') WHERE id = ?`).run(invite.id);
+      return Number(result.lastInsertRowid);
+    });
+    startSession(res, userId);
+    return { status: 201, data: { user: { id: userId, name, email: invite.email, role: invite.role, league: invite.league_name } } };
+  });
+
+  route('GET', '/api/referees', 'assignor', async ({ user }) => ({
+    referees: db.prepare(`SELECT id, name, email, level, active FROM users WHERE league_id = ? AND role = 'referee' ORDER BY name`).all(user.league_id)
+      .map((r) => ({ ...r, active: Boolean(r.active) })),
+    invites: db.prepare(`SELECT id, name, email, role, expires_at AS expiresAt FROM invites
+      WHERE league_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id DESC`).all(user.league_id, now()),
+  }));
+
+  /* ---------- games (assignor) ---------- */
+  route('GET', '/api/games', 'assignor', async ({ user }) => ({ games: gamesView(user.league_id) }));
+
+  route('POST', '/api/games', 'assignor', async ({ body, user }) => {
+    if (!rules.isDate(body.date)) throw new HttpError(400, 'Date is not valid.');
+    const game = {
+      home: text(body.home, 'Home team', { max: 60 }), away: text(body.away, 'Away team', { max: 60 }),
+      level: text(body.level, 'Age group and level', { max: 40, optional: true }), venue: text(body.venue, 'Venue', { max: 60 }),
+      field: text(body.field, 'Field', { max: 20, optional: true }), start: whole(body.start, 'Start time', { min: 0, max: 1439 }),
+      miles: body.miles === undefined || body.miles === null ? null : whole(body.miles, 'Miles', { min: 0, max: 1000 }),
+    };
+    const gameId = transaction(db, () => {
+      const result = db.prepare(`INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(user.league_id, body.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles);
+      const gameRow = Number(result.lastInsertRowid);
+      for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(gameRow, role);
+      return gameRow;
+    });
+    return { status: 201, data: { game: gamesView(user.league_id).find((g) => g.id === gameId) } };
+  });
+
+  route('GET', '/api/slots/:id/candidates', 'assignor', async ({ params, user }) => {
+    const slot = slotForLeague(id(params.id), user.league_id);
+    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
+    const people = db.prepare(`SELECT id, name, level FROM users WHERE league_id = ? AND role = 'referee' AND active = 1
+      AND id NOT IN (SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL AND id <> ?)`).all(user.league_id, game.id, slot.id);
+    const candidates = people.map((person) => {
+      const held = heldGames(person.id);
+      return { ...person, reason: rules.blocker({ game, otherGames: held, availability: availabilityFor(person.id, game.date) }),
+        gamesThatDay: held.filter((g) => g.date === game.date).length };
+    }).sort((a, b) => Boolean(a.reason) - Boolean(b.reason) || a.gamesThatDay - b.gamesThatDay || a.name.localeCompare(b.name));
+    return { slot: { id: slot.id, role: slot.role, fee: rules.FEES[slot.role] }, candidates };
+  });
+
+  route('POST', '/api/slots/:id/offer', 'assignor', async ({ params, body, user }) => {
+    const slot = slotForLeague(id(params.id), user.league_id);
+    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
+    const target = db.prepare(`SELECT id, name FROM users WHERE id = ? AND league_id = ? AND role = 'referee' AND active = 1`).get(whole(body.userId, 'Referee', { min: 1, max: 1e9 }), user.league_id);
+    if (!target) throw new HttpError(404, 'That referee was not found.');
+    if (db.prepare('SELECT 1 FROM slots WHERE game_id = ? AND user_id = ? AND id <> ?').get(game.id, target.id, slot.id)) {
+      throw new HttpError(409, `${target.name} is already on this game.`);
+    }
+    const reason = whyBlocked(target.id, game);
+    if (reason) throw new HttpError(409, `${target.name} cannot take this game: ${reason}.`);
+    changeSlot(slot, user.id, target.id, 'offered');
+    return { slot: { id: slot.id, status: 'offered', ref: target } };
+  });
+
+  route('POST', '/api/slots/:id/clear', 'assignor', async ({ params, user }) => {
+    const slot = slotForLeague(id(params.id), user.league_id);
+    changeSlot(slot, user.id, null, 'open');
+    return { slot: { id: slot.id, status: 'open', ref: null } };
+  });
+
+  /* ---------- referee side ---------- */
+  route('GET', '/api/my/games', 'referee', async ({ user }) => ({ games: gamesView(user.league_id, { onlyUserId: user.id }) }));
+
+  route('POST', '/api/slots/:id/respond', 'referee', async ({ params, body, user }) => {
+    const slot = slotForLeague(id(params.id), user.league_id);
+    if (slot.user_id !== user.id) throw new HttpError(404, 'That slot was not found.');
+    if (!['accept', 'decline'].includes(body.answer)) throw new HttpError(400, 'Answer must be accept or decline.');
+    if (slot.status !== 'offered') {
+      throw new HttpError(409, slot.status === 'confirmed' ? 'You already accepted this game. Ask your assignor to remove you.' : 'That offer is no longer open.');
+    }
+    if (body.answer === 'accept') {
+      const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
+      const reason = whyBlocked(user.id, game);
+      if (reason) throw new HttpError(409, `You cannot accept this game: ${reason}. Update your availability first.`);
+      changeSlot(slot, user.id, user.id, 'confirmed');
+      return { slot: { id: slot.id, status: 'confirmed' } };
+    }
+    changeSlot(slot, user.id, null, 'open');
+    return { slot: { id: slot.id, status: 'open' } };
+  });
+
+  // Anyone who just changed a slot can put it back, for a minute.
+  route('POST', '/api/slots/:id/undo', 'any', async ({ params, user }) => {
+    const slot = slotForLeague(id(params.id), user.league_id);
+    if (slot.undo_by !== user.id || !slot.undo_until || slot.undo_until < now()) throw new HttpError(409, 'It is too late to undo that.');
+    db.prepare(`UPDATE slots SET user_id = ?, status = ?, undo_user_id = NULL, undo_status = NULL, undo_by = NULL, undo_until = NULL WHERE id = ?`)
+      .run(slot.undo_user_id, slot.undo_status, slot.id);
+    return { slot: { id: slot.id, status: slot.undo_status } };
+  });
+
+  route('GET', '/api/availability', 'referee', async ({ query, user }) => {
+    const from = query.get('from') || '0000-01-01';
+    const to = query.get('to') || '9999-12-31';
+    if (!rules.isDate(from) || !rules.isDate(to)) throw new HttpError(400, 'Dates are not valid.');
+    return { days: db.prepare(`SELECT date, status, from_min AS "from", to_min AS "to" FROM availability WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date`).all(user.id, from, to) };
+  });
+
+  route('PUT', '/api/availability/:date', 'referee', async ({ params, body, user }) => {
+    if (!rules.isDate(params.date)) throw new HttpError(400, 'Date is not valid.');
+    const problem = rules.checkAvailability(body);
+    if (problem) throw new HttpError(400, problem);
+    const partial = body.status === 'partial';
+    db.prepare(`INSERT INTO availability (user_id, date, status, from_min, to_min) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (user_id, date) DO UPDATE SET status = excluded.status, from_min = excluded.from_min, to_min = excluded.to_min`)
+      .run(user.id, params.date, body.status, partial ? body.from : null, partial ? body.to : null);
+    return { day: { date: params.date, status: body.status, from: partial ? body.from : null, to: partial ? body.to : null } };
+  });
+
+  route('DELETE', '/api/availability/:date', 'referee', async ({ params, user }) => {
+    if (!rules.isDate(params.date)) throw new HttpError(400, 'Date is not valid.');
+    db.prepare('DELETE FROM availability WHERE user_id = ? AND date = ?').run(user.id, params.date);
+    return { ok: true };
+  });
+
+  /* ---------- dispatch ---------- */
+  const clientAddress = (req) => (config.trustProxy && req.headers['x-forwarded-for']
+    ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.socket.remoteAddress) || 'unknown';
+
+  async function handle(req, res, url) {
+    try {
+      const matches = routes.filter((r) => r.regex.test(url.pathname));
+      if (!matches.length) throw new HttpError(404, 'Not found.');
+      const found = matches.find((r) => r.method === req.method);
+      if (!found) throw new HttpError(405, 'That method is not allowed here.');
+      // Browsers cannot add this header to requests sent from another website, which blocks forged requests.
+      if (req.method !== 'GET' && req.headers['x-whistle'] !== '1') throw new HttpError(403, 'Request blocked.');
+      const token = auth.parseCookies(req.headers.cookie)[auth.SESSION_COOKIE];
+      const user = found.access === 'none' ? null : auth.userForSession(db, token, now());
+      if (found.access !== 'none') {
+        if (!user) throw new HttpError(401, 'Please sign in.');
+        if (found.access !== 'any' && user.role !== found.access) throw new HttpError(403, 'You do not have access to that.');
+      }
+      const params = Object.fromEntries(found.keys.map((key, i) => [key, decodeURIComponent(found.regex.exec(url.pathname)[i + 1])]));
+      const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req);
+      const result = await found.handler({ req, res, params, query: url.searchParams, body, user, token, ip: clientAddress(req) });
+      if (result && result.status) sendJson(res, result.status, result.data);
+      else sendJson(res, 200, result);
+    } catch (error) {
+      if (error instanceof HttpError) return sendJson(res, error.status, { error: error.message, ...error.extra });
+      console.error('Unexpected error:', error);
+      sendJson(res, 500, { error: 'Something went wrong on our side. Try again.' });
+    }
+  }
+
+  return { handle, sweep: () => { auth.purgeExpired(db, now()); loginLimiter.sweep(now()); loginIpLimiter.sweep(now()); inviteLimiter.sweep(now()); } };
+}
+
+module.exports = { createApi };

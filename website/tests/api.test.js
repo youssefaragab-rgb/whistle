@@ -1,0 +1,380 @@
+// End-to-end tests: a real server on a free port, an in-memory database, and real HTTP requests.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const path = require('node:path');
+const { open } = require('../src/db');
+const { createApp } = require('../src/app');
+const admin = require('../src/admin');
+
+const PASSWORD = 'a long test password';
+const publicDir = path.resolve(process.env.WHISTLE_PUBLIC || path.join(__dirname, '..', 'public'));
+
+async function start() {
+  const clock = { t: Date.parse('2026-12-01T12:00:00Z') };
+  const db = open(':memory:');
+  const sent = [];
+  const mail = { driver: 'outbox', delivers: false, async send(message) { sent.push(message); } };
+  const config = { baseUrl: 'http://test', secureCookies: false, trustProxy: false, publicDir };
+  const app = createApp({ db, config, mail, now: () => clock.t });
+  const server = http.createServer(app.onRequest);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { db, sent, clock, base, config, close: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }) };
+}
+
+// A pretend browser: remembers its login cookie between requests.
+function browser(base) {
+  let cookie = '';
+  return {
+    async call(method, url, body, { header = true, rawBody } = {}) {
+      const headers = {};
+      if (cookie) headers.Cookie = cookie;
+      if (header) headers['X-Whistle'] = '1';
+      if (body !== undefined || rawBody !== undefined) headers['Content-Type'] = 'application/json';
+      const response = await fetch(base + url, { method, headers, body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body)), redirect: 'manual' });
+      const set = response.headers.getSetCookie()[0];
+      if (set) cookie = set.startsWith('whistle_session=;') || /Max-Age=0/.test(set) ? '' : set.split(';')[0];
+      const data = response.headers.get('content-type')?.includes('json') ? await response.json() : await response.text();
+      return { status: response.status, data, headers: response.headers, cookie: set };
+    },
+  };
+}
+const api = (b) => ({
+  get: (url) => b.call('GET', url),
+  post: (url, body = {}) => b.call('POST', url, body),
+  put: (url, body = {}) => b.call('PUT', url, body),
+  del: (url) => b.call('DELETE', url),
+});
+
+// A league with one assignor, two referees and a game on 2026-12-05 at 4:30 PM.
+async function world() {
+  const s = await start();
+  const leagueId = admin.createLeague(s.db, 'Capital League');
+  const people = {
+    assignor: admin.createUser(s.db, { leagueId, email: 'boss@example.com', name: 'Boss', role: 'assignor', password: PASSWORD }),
+    alex: admin.createUser(s.db, { leagueId, email: 'alex@example.com', name: 'Alex M', role: 'referee', password: PASSWORD }),
+    dana: admin.createUser(s.db, { leagueId, email: 'dana@example.com', name: 'Dana L', role: 'referee', password: PASSWORD }),
+  };
+  const login = async (email) => {
+    const b = browser(s.base);
+    const r = await b.call('POST', '/api/login', { email, password: PASSWORD });
+    assert.equal(r.status, 200, `login for ${email}`);
+    return api(b);
+  };
+  const boss = await login('boss@example.com');
+  const made = await boss.post('/api/games', { home: 'Surf', away: 'Legacy', date: '2026-12-05', start: 990, venue: 'Cal Expo', field: 'Field 3', level: 'U19' });
+  assert.equal(made.status, 201);
+  return { ...s, leagueId, people, login, boss, game: made.data.game, slot: (n) => made.data.game.slots[n] };
+}
+
+test('signed-out visitors cannot use the API, and forged requests are blocked', async () => {
+  const s = await start();
+  const b = browser(s.base);
+  assert.equal((await b.call('GET', '/api/me')).status, 401);
+  assert.equal((await b.call('GET', '/api/games')).status, 401);
+  assert.equal((await b.call('POST', '/api/login', { email: 'a@b.co', password: 'x' }, { header: false })).status, 403);
+  assert.equal((await b.call('GET', '/api/nope')).status, 404);
+  assert.equal((await b.call('DELETE', '/api/me')).status, 405);
+  await s.close();
+});
+
+test('pages are protected and files cannot be read from outside the public folder', async () => {
+  const w = await world();
+  const anon = browser(w.base);
+  const page = await anon.call('GET', '/');
+  assert.equal(page.status, 302);
+  assert.equal(page.headers.get('location'), '/login');
+  assert.equal((await anon.call('GET', '/login')).status, 200);
+  assert.equal((await anon.call('GET', '/..%2F..%2Fsrc%2Fauth.js')).status, 404);
+  assert.equal((await anon.call('GET', '/../src/auth.js')).status, 404);
+  assert.equal((await anon.call('GET', '/index.html')).status, 404, 'page files are only reached by their address');
+  const ref = browser(w.base);
+  await ref.call('POST', '/api/login', { email: 'alex@example.com', password: PASSWORD });
+  assert.equal((await ref.call('GET', '/')).headers.get('location'), '/home', 'a referee is sent to the referee home');
+  const boss = browser(w.base);
+  await boss.call('POST', '/api/login', { email: 'boss@example.com', password: PASSWORD });
+  assert.equal((await boss.call('GET', '/home')).headers.get('location'), '/', 'an assignor is sent to the assignor home');
+  await w.close();
+});
+
+test('login: right password works, wrong ones all get the same answer', async () => {
+  const w = await world();
+  const b = browser(w.base);
+  const wrongPassword = await b.call('POST', '/api/login', { email: 'alex@example.com', password: 'nope nope nope' });
+  const wrongEmail = await b.call('POST', '/api/login', { email: 'ghost@example.com', password: PASSWORD });
+  assert.equal(wrongPassword.status, 401);
+  assert.deepEqual(wrongPassword.data, wrongEmail.data, 'no hint about which part was wrong');
+  const ok = await b.call('POST', '/api/login', { email: 'ALEX@example.com', password: PASSWORD });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.user.role, 'referee');
+  assert.ok(!JSON.stringify(ok.data).includes('hash'), 'the password hash is never sent');
+  assert.match(ok.cookie, /HttpOnly/);
+  assert.match(ok.cookie, /SameSite=Lax/);
+  const out = await b.call('POST', '/api/logout');
+  assert.equal(out.status, 200);
+  assert.equal((await b.call('GET', '/api/me')).status, 401, 'logging out ends the session');
+  await w.close();
+});
+
+test('too many wrong passwords are slowed down', async () => {
+  const w = await world();
+  const b = browser(w.base);
+  let last;
+  for (let i = 0; i < 11; i++) last = await b.call('POST', '/api/login', { email: 'alex@example.com', password: `wrong password ${i}` });
+  assert.equal(last.status, 429);
+  await w.close();
+});
+
+test('an inactive person cannot sign in', async () => {
+  const w = await world();
+  w.db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(w.people.alex);
+  const r = await browser(w.base).call('POST', '/api/login', { email: 'alex@example.com', password: PASSWORD });
+  assert.equal(r.status, 401);
+  await w.close();
+});
+
+test('inviting a referee by email, and joining through the link', async () => {
+  const w = await world();
+  const refs = await w.boss.get('/api/referees');
+  assert.equal(refs.data.referees.length, 2);
+
+  const invited = await w.boss.post('/api/invites', { email: 'New.Ref@Example.com ', name: 'Nia Ref' });
+  assert.equal(invited.status, 201);
+  assert.equal(w.sent.length, 1);
+  assert.equal(w.sent[0].to, 'new.ref@example.com');
+  assert.match(w.sent[0].text, /http:\/\/test\/invite\//);
+  assert.match(invited.data.devLink, /^http:\/\/test\/invite\//, 'with no real email service the link is shown to the assignor');
+  const token = invited.data.devLink.split('/invite/')[1];
+  assert.ok(!JSON.stringify(w.db.prepare('SELECT token_hash FROM invites').all()).includes(token), 'only a fingerprint of the token is stored');
+
+  const guest = browser(w.base);
+  const details = await guest.call('GET', `/api/invites/${token}`);
+  assert.equal(details.status, 200);
+  assert.equal(details.data.invite.league, 'Capital League');
+  assert.equal((await guest.call('POST', `/api/invites/${token}/accept`, { password: 'short' })).status, 400);
+  const joined = await guest.call('POST', `/api/invites/${token}/accept`, { password: 'my new long password' });
+  assert.equal(joined.status, 201);
+  assert.equal(joined.data.user.role, 'referee');
+  assert.equal((await guest.call('GET', '/api/me')).data.user.email, 'new.ref@example.com', 'joining also signs them in');
+  assert.equal((await browser(w.base).call('GET', `/api/invites/${token}`)).status, 404, 'a link works only once');
+  assert.equal((await browser(w.base).call('POST', '/api/login', { email: 'new.ref@example.com', password: 'my new long password' })).status, 200);
+  await w.close();
+});
+
+test('invitations expire, can be re-sent, revoked, and cannot reuse an existing email', async () => {
+  const w = await world();
+  const first = await w.boss.post('/api/invites', { email: 'late@example.com', name: 'Late' });
+  const token = first.data.devLink.split('/invite/')[1];
+  w.clock.t += 8 * 86400000;
+  assert.equal((await browser(w.base).call('GET', `/api/invites/${token}`)).status, 404, 'expired after 7 days');
+  w.clock.t -= 8 * 86400000;
+
+  const again = await w.boss.post(`/api/invites/${first.data.invite.id}/resend`);
+  assert.equal(again.status, 200);
+  assert.notEqual(again.data.devLink, first.data.devLink, 'a new link replaces the old one');
+  assert.equal((await browser(w.base).call('GET', `/api/invites/${token}`)).status, 404);
+
+  assert.equal((await w.boss.post('/api/invites', { email: 'alex@example.com', name: 'Alex' })).status, 409);
+  assert.equal((await w.boss.post('/api/invites', { email: 'not-an-email', name: 'X' })).status, 400);
+  assert.equal((await w.boss.post('/api/invites', { email: 'x@example.com', name: 'X', role: 'admin' })).status, 400);
+
+  const list = await w.boss.get('/api/referees');
+  assert.equal(list.data.invites.length, 1);
+  assert.equal((await w.boss.del(`/api/invites/${list.data.invites[0].id}`)).status, 200);
+  assert.equal((await w.boss.get('/api/referees')).data.invites.length, 0);
+  await w.close();
+});
+
+test('roles: referees cannot do assignor things and assignors cannot do referee things', async () => {
+  const w = await world();
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.post('/api/games', {})).status, 403);
+  assert.equal((await alex.get('/api/games')).status, 403);
+  assert.equal((await alex.post('/api/invites', { email: 'a@b.co', name: 'A' })).status, 403);
+  assert.equal((await alex.get(`/api/slots/${w.slot(0).id}/candidates`)).status, 403);
+  assert.equal((await alex.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex })).status, 403);
+  assert.equal((await w.boss.get('/api/my/games')).status, 403);
+  assert.equal((await w.boss.put('/api/availability/2026-12-05', { status: 'all' })).status, 403);
+  await w.close();
+});
+
+test('creating a game checks every field and makes three open slots', async () => {
+  const w = await world();
+  assert.deepEqual(w.game.slots.map((s) => [s.role, s.status]), [['CR', 'open'], ['AR1', 'open'], ['AR2', 'open']]);
+  const bad = (patch) => w.boss.post('/api/games', { home: 'A', away: 'B', date: '2026-12-06', start: 600, venue: 'V', ...patch });
+  assert.equal((await bad({ home: '' })).status, 400);
+  assert.equal((await bad({ date: '2026-13-40' })).status, 400);
+  assert.equal((await bad({ start: '10:00' })).status, 400);
+  assert.equal((await bad({ start: 2000 })).status, 400);
+  assert.equal((await bad({ venue: 'x'.repeat(61) })).status, 400);
+  assert.equal((await bad({ home: 42 })).status, 400);
+  assert.equal((await w.boss.post('/api/games', { rawBody: 1 })).status, 400);
+  assert.equal((await w.boss.get('/api/games')).data.games.length, 1);
+  await w.close();
+});
+
+test('the offer flow: candidates, offer, accept, and undo', async () => {
+  const w = await world();
+  const slot = w.slot(0);
+  const list = await w.boss.get(`/api/slots/${slot.id}/candidates`);
+  assert.deepEqual(list.data.candidates.map((c) => c.name).sort(), ['Alex M', 'Dana L']);
+  assert.equal(list.data.slot.fee, 85);
+
+  assert.equal((await w.boss.post(`/api/slots/${slot.id}/offer`, { userId: w.people.alex })).status, 200);
+  const alex = await w.login('alex@example.com');
+  let mine = await alex.get('/api/my/games');
+  assert.equal(mine.data.games.length, 1);
+  assert.equal(mine.data.games[0].slots[0].status, 'offered');
+  assert.equal(mine.data.games[0].slots.length, 1, 'a referee sees only their own slot');
+  assert.equal((await alex.get('/api/summary')).data.offers, 1);
+
+  assert.equal((await alex.post(`/api/slots/${slot.id}/respond`, { answer: 'maybe' })).status, 400);
+  assert.equal((await alex.post(`/api/slots/${slot.id}/respond`, { answer: 'accept' })).status, 200);
+  assert.equal((await alex.post(`/api/slots/${slot.id}/respond`, { answer: 'accept' })).status, 409, 'cannot accept twice');
+  assert.equal((await alex.post(`/api/slots/${slot.id}/respond`, { answer: 'decline' })).status, 409, 'a confirmed game needs the assignor');
+
+  const view = (await w.boss.get('/api/games')).data.games[0].slots[0];
+  assert.equal(view.status, 'confirmed');
+  assert.equal(view.ref.name, 'Alex M');
+  assert.equal((await w.boss.get('/api/summary')).data.openSlots, 2);
+  await w.close();
+});
+
+test('declining opens the slot again, and undo puts the offer back for a minute only', async () => {
+  const w = await world();
+  const slot = w.slot(1);
+  await w.boss.post(`/api/slots/${slot.id}/offer`, { userId: w.people.dana });
+  const dana = await w.login('dana@example.com');
+  assert.equal((await dana.post(`/api/slots/${slot.id}/respond`, { answer: 'decline' })).status, 200);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[1].status, 'open');
+  assert.equal((await w.boss.post(`/api/slots/${slot.id}/undo`)).status, 409, 'only the person who made the change can undo it');
+  assert.equal((await dana.post(`/api/slots/${slot.id}/undo`)).status, 200);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[1].status, 'offered');
+
+  assert.equal((await dana.post(`/api/slots/${slot.id}/respond`, { answer: 'accept' })).status, 200);
+  w.clock.t += 61000;
+  assert.equal((await dana.post(`/api/slots/${slot.id}/undo`)).status, 409, 'too late after a minute');
+  await w.close();
+});
+
+test('the assignor can take back an offer and undo that', async () => {
+  const w = await world();
+  const slot = w.slot(0);
+  await w.boss.post(`/api/slots/${slot.id}/offer`, { userId: w.people.alex });
+  assert.equal((await w.boss.post(`/api/slots/${slot.id}/clear`)).status, 200);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].ref, null);
+  assert.equal((await w.boss.post(`/api/slots/${slot.id}/undo`)).status, 200);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].ref.name, 'Alex M');
+  await w.close();
+});
+
+test('a referee cannot answer someone else\'s offer', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  const dana = await w.login('dana@example.com');
+  assert.equal((await dana.post(`/api/slots/${w.slot(0).id}/respond`, { answer: 'accept' })).status, 404);
+  await w.close();
+});
+
+test('one referee cannot hold two slots in the same game', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  const second = await w.boss.post(`/api/slots/${w.slot(1).id}/offer`, { userId: w.people.alex });
+  assert.equal(second.status, 409);
+  const candidates = await w.boss.get(`/api/slots/${w.slot(1).id}/candidates`);
+  assert.deepEqual(candidates.data.candidates.map((c) => c.name), ['Dana L'], 'Alex is not listed for another slot of the same game');
+  await w.close();
+});
+
+test('availability is checked when offering, shown in candidates, and re-checked on accept', async () => {
+  const w = await world();
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.put('/api/availability/2026-12-05', { status: 'out' })).status, 200);
+
+  const list = await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`);
+  assert.equal(list.data.candidates[0].name, 'Dana L', 'available referees come first');
+  assert.equal(list.data.candidates[1].reason, 'Marked not available');
+  const blocked = await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.data.error, /Marked not available/);
+
+  await alex.put('/api/availability/2026-12-05', { status: 'partial', from: 720, to: 1260 });
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex })).status, 200);
+
+  await alex.put('/api/availability/2026-12-05', { status: 'out' });
+  const accept = await alex.post(`/api/slots/${w.slot(0).id}/respond`, { answer: 'accept' });
+  assert.equal(accept.status, 409);
+  assert.match(accept.data.error, /Update your availability/);
+  const flagged = (await w.boss.get('/api/games')).data.games[0].slots[0];
+  assert.equal(flagged.status, 'offered');
+  assert.equal(flagged.conflict, 'Marked not available', 'the assignor is shown the clash');
+  await w.close();
+});
+
+test('overlapping games are blocked', async () => {
+  const w = await world();
+  const second = await w.boss.post('/api/games', { home: 'A', away: 'B', date: '2026-12-05', start: 1020, venue: 'Cal Expo' }); // 5:00 PM
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  const clash = await w.boss.post(`/api/slots/${second.data.game.slots[0].id}/offer`, { userId: w.people.alex });
+  assert.equal(clash.status, 409);
+  assert.match(clash.data.error, /Already on the 4:30 PM game/);
+  await w.close();
+});
+
+test('availability can be saved, listed, replaced and cleared, and bad entries are refused', async () => {
+  const w = await world();
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.put('/api/availability/2026-12-03', { status: 'partial', from: 1020, to: 1260 })).status, 200);
+  assert.equal((await alex.put('/api/availability/2026-12-03', { status: 'all' })).status, 200);
+  assert.equal((await alex.put('/api/availability/2026-12-04', { status: 'out' })).status, 200);
+  const days = (await alex.get('/api/availability?from=2026-12-01&to=2026-12-31')).data.days;
+  assert.deepEqual(days.map((d) => [d.date, d.status]), [['2026-12-03', 'all'], ['2026-12-04', 'out']]);
+  assert.equal((await alex.put('/api/availability/2026-12-05', { status: 'partial', from: 1260, to: 600 })).status, 400);
+  assert.equal((await alex.put('/api/availability/not-a-date', { status: 'all' })).status, 400);
+  assert.equal((await alex.del('/api/availability/2026-12-04')).status, 200);
+  assert.equal((await alex.get('/api/availability')).data.days.length, 1);
+  const dana = await w.login('dana@example.com');
+  assert.equal((await dana.get('/api/availability')).data.days.length, 0, 'people only see their own availability');
+  await w.close();
+});
+
+test('leagues are kept completely separate', async () => {
+  const w = await world();
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const outsider = admin.createUser(w.db, { leagueId: otherLeague, email: 'zed@example.com', name: 'Zed', role: 'referee', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+
+  assert.equal((await boss2.get('/api/games')).data.games.length, 0, 'cannot see another league\'s games');
+  assert.equal((await boss2.get('/api/referees')).data.referees.length, 1);
+  assert.equal((await boss2.get(`/api/slots/${w.slot(0).id}/candidates`)).status, 404);
+  assert.equal((await boss2.post(`/api/slots/${w.slot(0).id}/offer`, { userId: outsider })).status, 404);
+  assert.equal((await boss2.post(`/api/slots/${w.slot(0).id}/clear`)).status, 404);
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: outsider })).status, 404, 'cannot offer to someone in another league');
+  await w.close();
+});
+
+test('responses to bad input are clear errors, never crashes', async () => {
+  const w = await world();
+  assert.equal((await w.boss.post('/api/slots/abc/offer', {})).status, 404);
+  assert.equal((await w.boss.post('/api/slots/9999/offer', { userId: 1 })).status, 404);
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: 'one' })).status, 400);
+  const b = browser(w.base);
+  await b.call('POST', '/api/login', { email: 'boss@example.com', password: PASSWORD });
+  assert.equal((await b.call('POST', '/api/games', undefined, { rawBody: '{not json' })).status, 400);
+  assert.equal((await b.call('POST', '/api/games', undefined, { rawBody: '[]' })).status, 400);
+  assert.equal((await b.call('POST', '/api/games', undefined, { rawBody: 'x'.repeat(200000) })).status, 413);
+  const wrongType = await fetch(`${w.base}/api/games`, { method: 'POST', headers: { 'X-Whistle': '1', 'Content-Type': 'text/plain' }, body: 'hi' });
+  assert.equal(wrongType.status, 401, 'signed-out check comes first');
+  await w.close();
+});
+
+test('security headers are sent', async () => {
+  const w = await world();
+  const r = await browser(w.base).call('GET', '/login');
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(r.headers.get('x-frame-options'), 'DENY');
+  assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
+  await w.close();
+});

@@ -1,0 +1,114 @@
+// The database: one SQLite file. Changes to its shape are numbered "migrations" that run once, in order.
+const fs = require('fs');
+const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
+
+const MIGRATIONS = [
+  // 1: leagues, people, sign-in, invitations
+  `CREATE TABLE leagues (
+     id INTEGER PRIMARY KEY,
+     name TEXT NOT NULL,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE users (
+     id INTEGER PRIMARY KEY,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     email TEXT NOT NULL UNIQUE,
+     name TEXT NOT NULL,
+     role TEXT NOT NULL CHECK (role IN ('assignor', 'referee')),
+     level TEXT NOT NULL DEFAULT '',
+     password_hash TEXT NOT NULL,
+     active INTEGER NOT NULL DEFAULT 1,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE sessions (
+     token_hash TEXT PRIMARY KEY,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     expires_at INTEGER NOT NULL
+   );
+   CREATE TABLE invites (
+     id INTEGER PRIMARY KEY,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     email TEXT NOT NULL,
+     name TEXT NOT NULL,
+     role TEXT NOT NULL CHECK (role IN ('assignor', 'referee')),
+     token_hash TEXT NOT NULL UNIQUE,
+     invited_by INTEGER REFERENCES users(id),
+     expires_at INTEGER NOT NULL,
+     accepted_at TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
+  // 2: games, referee slots, availability
+  `CREATE TABLE games (
+     id INTEGER PRIMARY KEY,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     date TEXT NOT NULL,
+     start_min INTEGER NOT NULL,
+     home TEXT NOT NULL,
+     away TEXT NOT NULL,
+     level TEXT NOT NULL DEFAULT '',
+     venue TEXT NOT NULL,
+     field TEXT NOT NULL DEFAULT '',
+     miles INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE INDEX games_by_league_date ON games (league_id, date);
+   CREATE TABLE slots (
+     id INTEGER PRIMARY KEY,
+     game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+     role TEXT NOT NULL CHECK (role IN ('CR', 'AR1', 'AR2')),
+     user_id INTEGER REFERENCES users(id),
+     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'offered', 'confirmed')),
+     -- A short-lived snapshot so the person who just changed a slot can undo it.
+     undo_user_id INTEGER,
+     undo_status TEXT,
+     undo_by INTEGER,
+     undo_until INTEGER,
+     UNIQUE (game_id, role)
+   );
+   CREATE INDEX slots_by_user ON slots (user_id);
+   CREATE TABLE availability (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     date TEXT NOT NULL,
+     status TEXT NOT NULL CHECK (status IN ('all', 'partial', 'out')),
+     from_min INTEGER,
+     to_min INTEGER,
+     PRIMARY KEY (user_id, date)
+   );`,
+];
+
+function open(file) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  migrate(db);
+  if (file !== ':memory:') fs.chmodSync(file, 0o600);
+  return db;
+}
+
+function migrate(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
+  const row = db.prepare('SELECT MAX(version) AS v FROM schema_version').get();
+  const current = row.v || 0;
+  for (let v = current; v < MIGRATIONS.length; v++) {
+    transaction(db, () => {
+      db.exec(MIGRATIONS[v]);
+      db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(v + 1);
+    });
+  }
+}
+
+// Runs fn as all-or-nothing: if anything throws, none of its changes are kept.
+function transaction(db, fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+module.exports = { open, transaction, MIGRATIONS };
