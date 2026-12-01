@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whistle · Join</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Public+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+</head>
+<body class="auth">
+<main class="auth-wrap" id="main">
+  <div class="card auth-card">
+    <a class="brand-lockup on-light" href="/login"><img src="/logo.svg" alt="" width="40" height="40"><span>WHISTLE</span></a>
+    <div id="heading"><h1>Create your account</h1><p class="muted" id="intro">Checking your invitation…</p></div>
+    <div class="stack" id="problem" hidden></div>
+    <form class="stack" id="join-form" novalidate hidden>
+      <p><span class="caption">Email</span><br><strong id="email"></strong></p>
+      <label class="field" for="name">Your name<input class="input" id="name" name="name" type="text" maxlength="80" autocomplete="name"></label>
+      <label class="field" for="password">Choose a password<input class="input" id="password" name="password" type="password" autocomplete="new-password" aria-describedby="rule"></label>
+      <p class="caption" id="rule">Use at least 10 characters.</p>
+      <label class="field" for="again">Type it again<input class="input" id="again" name="again" type="password" autocomplete="new-password"></label>
+      <label class="check"><input type="checkbox" id="show"> Show passwords</label>
+      <p class="error" id="form-error" role="alert"></p>
+      <button type="submit" class="btn btn-cta btn-wide">Create account</button>
+    </form>
+  </div>
+</main>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
+<script src="/invite.js"></script>
+</body>
+</html>

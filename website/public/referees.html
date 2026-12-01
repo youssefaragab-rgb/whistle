@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whistle · Referees</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Public+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+</head>
+<body data-page="Referees">
+<a class="skip" href="#main">Skip to main content</a>
+<div class="shell">
+  <header class="sidebar"></header>
+  <main id="main" tabindex="-1">
+    <div class="page">
+      <header><h1>Referees</h1><p class="muted">Invite referees by email. They create their own account from the link.</p></header>
+      <form class="card invite-form" id="invite-form" novalidate>
+        <h2>Invite a referee</h2>
+        <div class="invite-fields">
+          <label class="field" for="name">Name<input class="input" id="name" name="name" type="text" maxlength="80" autocomplete="off"></label>
+          <label class="field" for="email">Email<input class="input" id="email" name="email" type="email" maxlength="254" autocomplete="off" inputmode="email"></label>
+          <button type="submit" class="btn btn-cta">Send invitation</button>
+        </div>
+        <p class="error" id="form-error" role="alert"></p>
+      </form>
+      <div id="result" aria-live="polite"></div>
+      <div class="stack" id="invites"></div>
+      <div class="stack"><h2>Your referees</h2><div id="people"></div></div>
+    </div>
+  </main>
+</div>
+<dialog class="sheet" id="sheet"></dialog>
+<div class="toast-region" aria-live="polite"></div>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
+<script src="/ui.js"></script>
+<script src="/referees.js"></script>
+</body>
+</html>

@@ -11,18 +11,17 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 </head>
-<body data-role="referee" data-page="Pay">
+<body data-page="Pay">
 <a class="skip" href="#main">Skip to main content</a>
 <div class="shell">
   <header class="sidebar"></header>
   <main id="main" tabindex="-1">
     <div class="page">
-      <header><h1>Pay</h1><p class="muted">November games</p></header>
-      <div class="stats stats-3" id="stats"></div>
-      <div class="filters" id="filters" role="group" aria-label="Filter by payment status"></div>
-      <p class="sr-only" id="result-count" role="status"></p>
-      <div class="card table-wrap"><table>
-        <caption class="sr-only">Pay for each game</caption>
+      <header><h1>Pay</h1><p class="muted">Pay tracking and payouts are coming soon. For now, here are the fees for your confirmed games.</p></header>
+      <div class="stats stats-2" id="stats"></div>
+      <div class="card empty" id="empty" hidden><h2>No confirmed games yet</h2><p class="muted">Accept an offer on Home and its fee shows here.</p><a class="btn btn-primary" href="/home">Go to Home</a></div>
+      <div class="card table-wrap" id="table" hidden><table>
+        <caption class="sr-only">Fees for confirmed games</caption>
         <thead><tr><th scope="col">Game</th><th scope="col">Date</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col" class="right">Fee</th></tr></thead>
         <tbody id="rows"></tbody></table></div>
     </div>
@@ -30,7 +29,8 @@
 </div>
 <dialog class="sheet" id="sheet"></dialog>
 <div class="toast-region" aria-live="polite"></div>
-<script src="/store.js"></script>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
 <script src="/ui.js"></script>
 <script src="/pay.js"></script>
 </body>
