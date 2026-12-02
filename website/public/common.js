@@ -30,6 +30,34 @@ const REF_LEVELS = ['Grassroots', 'Regional', 'State', 'National', 'Pro', 'FIFA'
 // It is a group of radio buttons underneath, so the keyboard (arrow keys) and screen readers work as they should.
 const pills = ({ name, legend, options, value, numeric = false }) => `<fieldset class="pills${numeric ? ' pills-num' : ''}"><legend>${esc(legend)}</legend>${options.map(([v, label]) =>
   `<label class="pill"><input type="radio" name="${esc(name)}" value="${esc(v)}"${String(value ?? '') === String(v) ? ' checked' : ''}><span>${esc(label)}</span></label>`).join('')}</fieldset>`;
+// Like pills(), but several can be ticked at once. `values` are the ones ticked now (as text).
+const pillChecks = ({ name, legend, options, values = [], scroll = false }) => `<fieldset class="pills${scroll ? ' pills-scroll' : ''}"><legend>${esc(legend)}</legend>${options.map(([v, label]) =>
+  `<label class="pill"><input type="checkbox" name="${esc(name)}" value="${esc(v)}"${values.includes(String(v)) ? ' checked' : ''}><span>${esc(label)}</span></label>`).join('')}</fieldset>`;
+// Search, role and date filters for a referee's own games (Home and Pay). Returns the filter object it keeps up to date.
+function mountMineFilters(container, { status = false } = {}, onChange) {
+  const f = Filters.newMineFilters();
+  container.innerHTML = `<form class="card filter-panel" novalidate aria-label="Filter your games"><div class="filter-grid">
+    <label class="field" for="m-query">Search<input class="input" id="m-query" name="query" type="search" placeholder="Teams, venue, level" autocomplete="off"></label>
+    <div class="two"><label class="field" for="m-from">From date<input class="input" id="m-from" name="dateFrom" type="date"></label>
+      <label class="field" for="m-to">To date<input class="input" id="m-to" name="dateTo" type="date"></label></div>
+    ${pillChecks({ name: 'roles', legend: 'Your role', values: [], options: [['CR', 'Center'], ['AR', 'Assistant']] })}
+    ${status ? pills({ name: 'status', legend: 'Show', value: 'all', options: [['all', 'All'], ['offered', 'Offers'], ['confirmed', 'Confirmed']] }) : ''}
+    </div><div class="row"><button type="button" class="btn btn-secondary" data-clear-mine>Clear filters</button><span class="caption" id="mine-count" role="status"></span></div></form>`;
+  const form = container.querySelector('form');
+  const update = () => {
+    f.query = form.elements.query.value;
+    f.dateFrom = form.elements.dateFrom.value;
+    f.dateTo = form.elements.dateTo.value;
+    f.roles = [...form.querySelectorAll('input[name=roles]:checked')].map((i) => i.value);
+    f.status = (form.querySelector('input[name=status]:checked') || { value: 'all' }).value;
+    onChange(f);
+  };
+  form.addEventListener('input', update);
+  form.addEventListener('change', update);
+  form.addEventListener('submit', (event) => event.preventDefault());
+  form.addEventListener('click', (event) => { if (event.target.closest('[data-clear-mine]')) { form.reset(); update(); } });
+  return f;
+}
 const FIT_TEXT = { fit: 'Good fit', stretch: 'Stretch', no: 'Not suited', unrated: 'Not rated' };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 

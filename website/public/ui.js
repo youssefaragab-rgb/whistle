@@ -76,6 +76,7 @@ function showLoadError(error, retry) {
 /* ---------- Side sheet (Escape closes it and focus stays inside) ---------- */
 function openSheet(title, subtitle, body) {
   const sheet = $('#sheet');
+  sheet.onclick = sheet.onchange = sheet.oninput = null; // the last pop-up's handlers do not carry over
   sheet.innerHTML = `<div class="sheet-inner">
     <div class="sheet-head">
       <div><h2 id="sheet-title">${esc(title)}</h2><p class="muted">${esc(subtitle)}</p></div>

@@ -9,8 +9,13 @@ async function load() {
 
 const expiry = (ms) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
+const refF = Filters.newRefereeFilters();
+
 function render() {
-  const { referees, invites } = data;
+  const { invites } = data;
+  const referees = Filters.filterReferees(data.referees, refF);
+  const anyFilter = refF.query || refF.status !== 'all' || refF.ratings.length || refF.levels.length || refF.ussf !== 'all' || refF.holds !== 'all';
+  if ($('#ref-count')) $('#ref-count').textContent = data.referees.length ? `Showing ${referees.length} of ${data.referees.length} referees` : '';
   $('#people').innerHTML = referees.length
     ? `<div class="card table-wrap"><table><caption class="sr-only">Referees in your league</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Level</th><th scope="col">Rating</th><th scope="col">Games</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -18,6 +23,7 @@ function render() {
           <td>${r.holds}</td>
           <td><span class="chip ${r.active ? 'chip-confirmed' : 'chip-open'}">${icon(r.active ? 'check' : 'plus')}${r.active ? 'Active' : 'Inactive'}</span></td>
           <td class="right"><button type="button" class="btn btn-secondary" data-manage="${r.id}" aria-label="Manage ${esc(r.name)}">Manage</button></td></tr>`).join('')}</tbody></table></div>`
+    : anyFilter && data.referees.length ? '<div class="card empty"><h2>No referees match</h2><p class="muted">Try other filters.</p><button type="button" class="btn btn-primary" data-clear-ref>Clear filters</button></div>'
     : '<div class="card empty"><h2>No referees yet</h2><p class="muted">Invite your first referee by email. They create their own account from the link.</p></div>';
 
   $('#invites').innerHTML = invites.length
@@ -117,7 +123,31 @@ function manage(id) {
   }));
 }
 
+function mountFilters() {
+  $('#ref-filter-bar').innerHTML = `<form class="card filter-panel" id="ref-filters" novalidate aria-label="Filter referees"><div class="filter-grid">
+    <label class="field" for="r-query">Search<input class="input" id="r-query" name="query" type="search" placeholder="Name, email, phone, address, US Soccer ID" autocomplete="off"></label>
+    ${pills({ name: 'status', legend: 'Status', value: 'all', options: [['all', 'All'], ['active', 'Active'], ['inactive', 'Inactive']] })}
+    ${pillChecks({ name: 'ratings', legend: 'Rating', values: [], options: [...RATINGS.map((r) => [r, String(r)]), ['none', 'Not rated']] })}
+    ${pillChecks({ name: 'levels', legend: 'License level', values: [], options: [...REF_LEVELS.map((l) => [l, l]), ['none', 'Not set']] })}
+    ${pills({ name: 'ussf', legend: 'US Soccer ID', value: 'all', options: [['all', 'Any'], ['checked', 'Checked'], ['unchecked', 'Not checked'], ['none', 'No ID']] })}
+    ${pills({ name: 'holds', legend: 'Games', value: 'all', options: [['all', 'Any'], ['has', 'Has games'], ['none', 'No games']] })}
+    </div><div class="row"><button type="button" class="btn btn-secondary" data-clear-ref>Clear filters</button><span class="caption" id="ref-count" role="status"></span></div></form>`;
+  const form = $('#ref-filters');
+  const read = () => {
+    const many = (name) => [...form.querySelectorAll(`input[name="${name}"]:checked`)].map((i) => i.value);
+    const one = (name) => (form.querySelector(`input[name="${name}"]:checked`) || { value: 'all' }).value;
+    Object.assign(refF, { query: form.elements.query.value, status: one('status'), ratings: many('ratings'), levels: many('levels'), ussf: one('ussf'), holds: one('holds') });
+    render();
+  };
+  form.addEventListener('input', read);
+  form.addEventListener('change', read);
+  form.addEventListener('submit', (event) => event.preventDefault());
+  form.addEventListener('click', (event) => { if (event.target.closest('[data-clear-ref]')) { form.reset(); read(); } });
+}
+
 function main() {
+  mountFilters();
+  $('#people').addEventListener('click', (event) => { if (event.target.closest('[data-clear-ref]')) { $('#ref-filters').reset(); $('#ref-filters').dispatchEvent(new Event('change')); } });
   $('#people').addEventListener('click', (event) => {
     const button = event.target.closest('[data-manage]');
     if (button) manage(Number(button.dataset.manage));

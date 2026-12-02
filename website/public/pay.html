@@ -18,8 +18,10 @@
   <main id="main" tabindex="-1">
     <div class="page">
       <header><h1>Pay</h1><p class="muted">Pay tracking and payouts are coming soon. For now, here are the fees for your confirmed games.</p></header>
+      <div id="mine-bar"></div>
       <div class="stats stats-2" id="stats"></div>
       <div class="card empty" id="empty" hidden><h2>No confirmed games yet</h2><p class="muted">Accept an offer on Home and its fee shows here.</p><a class="btn btn-primary" href="/home">Go to Home</a></div>
+      <div class="card empty" id="none-match" hidden><h2>No games match</h2><p class="muted">Try other filters.</p></div>
       <div class="card table-wrap" id="table" hidden><table>
         <caption class="sr-only">Fees for confirmed games</caption>
         <thead><tr><th scope="col">Game</th><th scope="col">Date</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col" class="right">Fee</th></tr></thead>
@@ -32,6 +34,7 @@
 <script src="/client.js"></script>
 <script src="/common.js"></script>
 <script src="/ui.js"></script>
+<script src="/filters.js"></script>
 <script src="/pay.js"></script>
 </body>
 </html>

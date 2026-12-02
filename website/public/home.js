@@ -8,12 +8,17 @@ async function load() {
   render();
 }
 
+let mineF = null; // the filters above the lists
+
 function render() {
-  const confirmed = mine.filter((x) => x.slot.status === 'confirmed');
-  const offers = mine.filter((x) => x.slot.status === 'offered');
+  const visible = mineF ? Filters.filterMine(mine, mineF) : mine;
+  const confirmed = visible.filter((x) => x.slot.status === 'confirmed');
+  const offers = visible.filter((x) => x.slot.status === 'offered');
+  const allOffers = mine.filter((x) => x.slot.status === 'offered').length; // the greeting and badge always count every offer
+  if ($('#mine-count')) $('#mine-count').textContent = `Showing ${visible.length} of ${mine.length} games`;
   const first = ME.name.split(' ')[0];
-  $('#greeting').textContent = offers.length
-    ? `Hi ${first}, you have ${offers.length} ${offers.length === 1 ? 'offer' : 'offers'} to answer.`
+  $('#greeting').textContent = allOffers
+    ? `Hi ${first}, you have ${allOffers} ${allOffers === 1 ? 'offer' : 'offers'} to answer.`
     : `Hi ${first}, you're all caught up.`;
 
   const next = confirmed[0];
@@ -33,8 +38,8 @@ function render() {
     ? `<h2>Also confirmed</h2>${confirmed.slice(1).map(({ game, slot: s }) => `<div class="card offer"><div class="offer-top"><div><h3>${dayText(game.date)}, ${clock(game.start)}</h3><div>${esc(teams(game))}</div><div class="caption">${s.role} · ${esc(place(game))}</div></div>${chip(s.conflict ? 'conflict' : 'confirmed')}</div></div>`).join('')}`
     : '';
 
-  $('#offer-count').textContent = offers.length;
-  $('#offer-count').hidden = !offers.length;
+  $('#offer-count').textContent = allOffers;
+  $('#offer-count').hidden = !allOffers;
   $('#offers').innerHTML = offers.length
     ? offers.map(({ game, slot: s }) => `<article class="card offer" data-slot="${s.id}">
         <div class="offer-top">
@@ -52,6 +57,7 @@ function render() {
 }
 
 function main() {
+  mineF = mountMineFilters($('#mine-bar'), { status: true }, render);
   $('#offers').addEventListener('click', async (event) => {
     const button = event.target.closest('[data-answer]');
     if (!button) return;

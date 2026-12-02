@@ -25,13 +25,15 @@ function renderDoc(body) {
   return out.join('');
 }
 
+let fileQuery = '';
 function renderList() {
-  $('#list').innerHTML = files.length
+  const shown = Filters.filterByName(files, fileQuery, 'title');
+  $('#list').innerHTML = shown.length
     ? `<div class="card table-wrap"><table><caption class="sr-only">Saved files</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Last changed</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>${files.map((f) => `<tr><th scope="row">${icon('file')} ${esc(f.title)}</th><td>${when(f.updatedAt)}</td>
+        <tbody>${shown.map((f) => `<tr><th scope="row">${icon('file')} ${esc(f.title)}</th><td>${when(f.updatedAt)}</td>
           <td class="right"><button type="button" class="btn btn-secondary" data-open="${esc(f.slug)}" aria-label="Open ${esc(f.title)}">Open</button></td></tr>`).join('')}</tbody></table></div>`
-    : '<div class="card empty"><h2>No files yet</h2></div>';
+    : `<div class="card empty"><h2>${files.length ? 'No files match' : 'No files yet'}</h2></div>`;
 }
 
 async function openFile(slug) {
@@ -83,6 +85,7 @@ function edit(file) {
 async function main() {
   files = (await api.get('/api/files')).files;
   renderList();
+  $('#file-search').addEventListener('input', (event) => { fileQuery = event.target.value; renderList(); });
   $('#list').addEventListener('click', (event) => {
     const open = event.target.closest('[data-open]');
     if (open) openFile(open.dataset.open);

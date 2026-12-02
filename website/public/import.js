@@ -1,16 +1,22 @@
 // Assignor: Import schedule. Pick a CSV, review every row, then add the good ones.
 // The server checks everything again when importing, so this page only displays.
 let csvText = '';
+let rowFilter = 'all';
+let lastData = null;
 
-function review({ rows, summary }) {
+function review(data) {
+  lastData = data;
+  const { rows, summary } = data;
+  const shownRows = Filters.filterImportRows(rows, rowFilter);
   const parts = [`<strong>${summary.ok}</strong> ${summary.ok === 1 ? 'game' : 'games'} ready to add`];
   if (summary.duplicates) parts.push(`${summary.duplicates} already in your schedule or repeated (skipped)`);
   if (summary.errors) parts.push(`${summary.errors} with problems (skipped)`);
   $('#review').innerHTML = `<h2>2. Check the rows</h2>
     <div class="card note" role="status"><p>${parts.join(' · ')}</p></div>
+    ${pills({ name: 'rowstatus', legend: 'Show rows', value: rowFilter, options: [['all', `All (${rows.length})`], ['ok', `Will add (${summary.ok})`], ['duplicate', `Skipped (${summary.duplicates})`], ['error', `Problems (${summary.errors})`]] })}
     <div class="card table-wrap"><table><caption class="sr-only">Rows found in your file</caption>
       <thead><tr><th scope="col">Row</th><th scope="col">Date</th><th scope="col">Time</th><th scope="col">Game</th><th scope="col">Where</th><th scope="col">Result</th></tr></thead>
-      <tbody>${rows.map((r) => {
+      <tbody>${shownRows.map((r) => {
         const g = r.game;
         const chip = r.status === 'ok' ? `<span class="chip chip-confirmed">${icon('check')}Will add</span>`
           : `<span class="chip ${r.status === 'error' ? 'chip-conflict' : 'chip-open'}">${icon(r.status === 'error' ? 'warn' : 'plus')}${r.status === 'error' ? 'Problem' : 'Skipped'}</span><div class="caption">${esc(r.error)}</div>`;
@@ -22,6 +28,13 @@ function review({ rows, summary }) {
       <button type="button" class="btn btn-cta" id="commit"${summary.ok ? '' : ' disabled'}>Add ${summary.ok} ${summary.ok === 1 ? 'game' : 'games'}</button>
       <a class="btn btn-ghost" href="/">Cancel</a>
     </div>`;
+  $('#review').onchange = (event) => {
+    if (event.target.name !== 'rowstatus') return;
+    rowFilter = event.target.value;
+    review(lastData);
+    const again = $('#review input[name=rowstatus]:checked');
+    if (again) again.focus();
+  };
   $('#commit').addEventListener('click', (event) => busy(event.currentTarget, async () => {
     try {
       const result = await api.post('/api/games/import', { csv: csvText });
@@ -38,6 +51,7 @@ async function main() {
   $('#file').addEventListener('change', async (event) => {
     const file = event.target.files[0];
     $('#review').innerHTML = '';
+    rowFilter = 'all';
     $('#form-error').textContent = '';
     if (!file) return;
     $('#file-name').textContent = file.name;

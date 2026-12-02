@@ -8,13 +8,16 @@ function fill(settings) {
 
 /* ---------- presets ---------- */
 let presets = [];
+let presetQuery = '';
 
 function renderPresets() {
-  $('#presets').innerHTML = presets.length
+  const shown = Filters.filterByName(presets, presetQuery);
+  $('#presets').innerHTML = shown.length
     ? `<div class="card table-wrap"><table><caption class="sr-only">Game presets</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Length</th><th scope="col">Center</th><th scope="col">AR 1</th><th scope="col">AR 2</th><th scope="col">Games</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>${presets.map((p) => `<tr><th scope="row">${esc(p.name)}</th><td>${p.gameLength} min</td><td>$${p.fees.CR}</td><td>$${p.fees.AR1}</td><td>$${p.fees.AR2}</td><td>${p.games}</td>
+        <tbody>${shown.map((p) => `<tr><th scope="row">${esc(p.name)}</th><td>${p.gameLength} min</td><td>$${p.fees.CR}</td><td>$${p.fees.AR1}</td><td>$${p.fees.AR2}</td><td>${p.games}</td>
           <td class="right"><button type="button" class="btn btn-secondary" data-edit-preset="${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button></td></tr>`).join('')}</tbody></table></div>`
+    : presets.length ? '<div class="card empty"><h2>No presets match</h2></div>'
     : '<div class="card empty"><h2>No presets yet</h2><p class="muted">Make one for each kind of game that has its own length or pay, for example U15 High Level.</p></div>';
 }
 
@@ -63,6 +66,7 @@ function openPreset(preset = null) {
 
 function main() {
   $('#new-preset').addEventListener('click', () => openPreset());
+  $('#preset-search').addEventListener('input', (event) => { presetQuery = event.target.value; renderPresets(); });
   $('#presets').addEventListener('click', (event) => {
     const button = event.target.closest('[data-edit-preset]');
     if (button) openPreset(presets.find((p) => p.id === Number(button.dataset.editPreset)));

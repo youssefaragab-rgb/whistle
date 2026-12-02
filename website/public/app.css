@@ -290,3 +290,22 @@ body.auth { display: block; }
 .pills-num .pill span { font-family: var(--font-display); font-size: 18px; }
 .pills-num .pill:first-child span { font-family: var(--font-sans); font-size: 13px; }
 .preset-form { max-width: 640px; }
+
+/* ---------- Filters ---------- */
+.filter-panel { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-5); align-items: start; }
+.pills-scroll { max-height: 144px; overflow: auto; padding: 2px; }
+.pills-scroll legend { position: sticky; top: 0; background: var(--surface-200); }
+.active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.active-filters .caption { margin-right: var(--space-2); }
+.chip-remove { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 var(--space-3); border: 1.5px solid var(--brand); border-radius: var(--radius-pill); background: var(--brand-tint); color: var(--brand-ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.chip-remove:hover { background: var(--surface-300); }
+.filter-toggle .badge { margin-left: 2px; }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.filter-bar .search { flex: 1 1 220px; }
+.filter-details { border: 1.5px solid var(--border-strong); border-radius: var(--radius-md); padding: 0 var(--space-3); }
+.filter-details summary { display: flex; align-items: center; min-height: 44px; font-weight: 700; cursor: pointer; }
+.filter-details[open] summary { border-bottom: 1px solid var(--border); margin-bottom: var(--space-3); }
+.filter-details form { padding-bottom: var(--space-3); }
+.list-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: end; }
+.list-tools .field { flex: 1 1 240px; }
