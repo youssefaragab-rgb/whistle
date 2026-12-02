@@ -11,14 +11,33 @@ const expiry = (ms) => new Date(ms).toLocaleDateString('en-US', { month: 'short'
 
 const refF = Filters.newRefereeFilters();
 
+// Every column can be sorted. Click a header: ascending (top down), click again: descending (bottom up), a third click: no sort.
+const COLUMNS = [
+  { key: 'name', label: 'Name', words: ['A to Z', 'Z to A'] }, { key: 'email', label: 'Email', words: ['A to Z', 'Z to A'] },
+  { key: 'phone', label: 'Phone', words: ['low to high', 'high to low'] }, { key: 'level', label: 'Level', words: ['Grassroots first', 'FIFA first'] },
+  { key: 'rating', label: 'Rating', words: ['100 first', '400 first'] }, { key: 'holds', label: 'Games', words: ['fewest first', 'most first'] },
+  { key: 'status', label: 'Status', words: ['active first', 'inactive first'] },
+];
+let sort = null;
+const ARROWS = { asc: 'M6 15l6-6 6 6', desc: 'M6 9l6 6 6-6', none: 'M8 9l4-4 4 4M8 15l4 4 4-4' };
+function sortHeader(column) {
+  const mine = sort && sort.key === column.key ? sort.dir : 'none';
+  const next = mine === 'none' ? 'ascending' : mine === 'asc' ? 'descending' : 'no sort';
+  return `<th scope="col" aria-sort="${{ none: 'none', asc: 'ascending', desc: 'descending' }[mine]}"><button type="button" class="sort-button" data-sort="${column.key}" aria-label="${column.label}, sort: ${next} on click">${column.label}<svg class="sort-arrow sort-${mine}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ARROWS[mine]}"/></svg></button></th>`;
+}
+const sortNote = () => {
+  if (!sort) return '';
+  const column = COLUMNS.find((c) => c.key === sort.key);
+  return ` · sorted by ${column.label}, ${column.words[sort.dir === 'asc' ? 0 : 1]}`;
+};
 function render() {
   const { invites } = data;
-  const referees = Filters.filterReferees(data.referees, refF);
+  const referees = Filters.sortReferees(Filters.filterReferees(data.referees, refF), sort);
   const anyFilter = refF.query || refF.status !== 'all' || refF.ratings.length || refF.levels.length || refF.ussf !== 'all' || refF.holds !== 'all';
-  if ($('#ref-count')) $('#ref-count').textContent = data.referees.length ? `Showing ${referees.length} of ${data.referees.length} referees` : '';
+  if ($('#ref-count')) $('#ref-count').textContent = data.referees.length ? `Showing ${referees.length} of ${data.referees.length} referees${sortNote()}` : '';
   $('#people').innerHTML = referees.length
     ? `<div class="card table-wrap"><table><caption class="sr-only">Referees in your league</caption>
-        <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Level</th><th scope="col">Rating</th><th scope="col">Games</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <thead><tr>${COLUMNS.map(sortHeader).join('')}<th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>${referees.map((r) => `<tr><th scope="row">${esc(r.name)}</th><td class="wrap">${esc(r.email)}</td><td>${esc(r.phone || '—')}</td><td>${esc(r.level || '—')}${r.ussfCheckedAt ? `<div class="caption fit-fit">${icon('check')} ID checked</div>` : r.ussfId ? '<div class="caption">ID not checked</div>' : ''}</td><td>${r.rating ? esc(r.rating) : '—'}</td>
           <td>${r.holds}</td>
           <td><span class="chip ${r.active ? 'chip-confirmed' : 'chip-open'}">${icon(r.active ? 'check' : 'plus')}${r.active ? 'Active' : 'Inactive'}</span></td>
@@ -149,6 +168,15 @@ function mountFilters() {
 
 function main() {
   mountFilters();
+  $('#people').addEventListener('click', (event) => {
+    const header = event.target.closest('[data-sort]');
+    if (!header) return;
+    const key = header.dataset.sort;
+    sort = Filters.nextSort(sort, key);
+    render();
+    const again = $(`[data-sort="${key}"]`);
+    if (again) again.focus();
+  });
   $('#people').addEventListener('click', (event) => { if (event.target.closest('[data-clear-ref]')) { $('#ref-filters').reset(); ddRefreshAll($('#ref-filters')); $('#ref-filters').dispatchEvent(new Event('change')); } });
   $('#people').addEventListener('click', (event) => {
     const button = event.target.closest('[data-manage]');

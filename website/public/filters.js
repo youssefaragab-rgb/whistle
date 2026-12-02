@@ -106,6 +106,37 @@
     });
   }
 
+  /* ---------- sorting the Referees table (assignor) ---------- */
+  // A column header click goes: ascending (top down), then descending (bottom up), then no sort (the original order).
+  const LEVEL_ORDER = ['Grassroots', 'Regional', 'State', 'National', 'Pro', 'FIFA'];
+  const SORT_VALUE = {
+    name: (r) => String(r.name || '').toLowerCase(),
+    email: (r) => String(r.email || '').toLowerCase(),
+    phone: (r) => String(r.phone || ''),
+    level: (r) => (LEVEL_ORDER.includes(r.level) ? LEVEL_ORDER.indexOf(r.level) : null),
+    rating: (r) => (r.rating ? r.rating : null),
+    holds: (r) => r.holds,
+    status: (r) => (r.active ? 0 : 1),
+  };
+
+  function nextSort(current, key) {
+    if (!current || current.key !== key) return { key, dir: 'asc' };
+    return current.dir === 'asc' ? { key, dir: 'desc' } : null;
+  }
+
+  // Blank values (no phone, no rating) always go last, whichever way it is sorted. Equal values keep their original order.
+  function sortReferees(list, sort) {
+    const value = sort && SORT_VALUE[sort.key];
+    if (!value) return list;
+    const sign = sort.dir === 'desc' ? -1 : 1;
+    const blank = (v) => v === null || v === '';
+    return list.map((item, index) => ({ item, index, v: value(item) })).sort((a, b) => {
+      if (blank(a.v) || blank(b.v)) return blank(a.v) && blank(b.v) ? a.index - b.index : blank(a.v) ? 1 : -1;
+      const order = typeof a.v === 'string' ? a.v.localeCompare(b.v, undefined, { numeric: true }) : a.v - b.v;
+      return order * sign || a.index - b.index;
+    }).map((x) => x.item);
+  }
+
   /* ---------- the Assign list (assignor) ---------- */
   const newCandidateFilters = () => ({ query: '', freeOnly: false, fits: [], ratings: [], levels: [] });
 
@@ -164,7 +195,7 @@
     return q ? list.filter((item) => String(item[field]).toLowerCase().includes(q)) : list;
   };
 
-  const api = { minutes, gameTraits, newGameFilters, filterGames, activeGameFilters, withoutGameFilter, newRefereeFilters, filterReferees,
+  const api = { nextSort, sortReferees, minutes, gameTraits, newGameFilters, filterGames, activeGameFilters, withoutGameFilter, newRefereeFilters, filterReferees,
     newCandidateFilters, filterCandidates, newPickFilters, filterPicks, newUpcomingFilters, filterUpcoming, filterImportRows, newMineFilters, filterMine, filterByName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Filters = api;

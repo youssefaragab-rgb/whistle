@@ -119,6 +119,40 @@ test('referees: by search, status, rating, license level, ID check and whether t
   assert.deepEqual(run({ status: 'active', holds: 'none', ratings: ['150'] }), [2]);
 });
 
+test('Referees table sorting: a header click goes ascending, then descending, then back to no sort', () => {
+  let sort = null;
+  sort = F.nextSort(sort, 'name'); assert.deepEqual(sort, { key: 'name', dir: 'asc' });
+  sort = F.nextSort(sort, 'name'); assert.deepEqual(sort, { key: 'name', dir: 'desc' });
+  sort = F.nextSort(sort, 'name'); assert.equal(sort, null, 'the third click removes the sort');
+  assert.deepEqual(F.nextSort({ key: 'name', dir: 'desc' }, 'rating'), { key: 'rating', dir: 'asc' }, 'another column starts at ascending');
+});
+
+test('Referees table sorting: every column, blanks last, and the original order is kept for ties and for no sort', () => {
+  const rows = [
+    { id: 1, name: 'cam', email: 'z@x.test', phone: '(916) 555-0110', level: 'State', rating: 250, holds: 3, active: true },
+    { id: 2, name: 'Avery', email: 'b@x.test', phone: '', level: '', rating: null, holds: 0, active: false },
+    { id: 3, name: 'blake', email: 'a@x.test', phone: '(916) 555-0102', level: 'FIFA', rating: 100, holds: 12, active: true },
+    { id: 4, name: 'Dana', email: 'c@x.test', phone: '(916) 555-0101', level: 'Grassroots', rating: 100, holds: 3, active: true },
+  ];
+  const order = (key, dir) => F.sortReferees(rows, { key, dir }).map((r) => r.id);
+  assert.deepEqual(F.sortReferees(rows, null), rows, 'no sort leaves the list as it was');
+  assert.deepEqual(order('name', 'asc'), [2, 3, 1, 4], 'A to Z, ignoring capitals');
+  assert.deepEqual(order('name', 'desc'), [4, 1, 3, 2]);
+  assert.deepEqual(order('email', 'asc'), [3, 2, 4, 1]);
+  assert.deepEqual(order('phone', 'asc'), [4, 3, 1, 2], 'no phone goes last');
+  assert.deepEqual(order('phone', 'desc'), [1, 3, 4, 2], 'and still last when sorted the other way');
+  assert.deepEqual(order('level', 'asc'), [4, 1, 3, 2], 'Grassroots up to FIFA, not set last');
+  assert.deepEqual(order('level', 'desc'), [3, 1, 4, 2]);
+  assert.deepEqual(order('rating', 'asc'), [3, 4, 1, 2], 'best (100) first, not rated last; the two 100s keep their order');
+  assert.deepEqual(order('rating', 'desc'), [1, 3, 4, 2], 'the two 100s still keep their original order');
+  assert.deepEqual(order('holds', 'asc'), [2, 1, 4, 3], 'a 0 is a real number and sorts first; ties keep their order');
+  assert.deepEqual(order('holds', 'desc'), [3, 1, 4, 2]);
+  assert.deepEqual(order('status', 'asc'), [1, 3, 4, 2], 'active before inactive');
+  assert.deepEqual(order('status', 'desc'), [2, 1, 3, 4]);
+  assert.deepEqual(F.sortReferees(rows, { key: 'nope', dir: 'asc' }), rows, 'an unknown column changes nothing');
+  assert.deepEqual(rows.map((r) => r.id), [1, 2, 3, 4], 'the original list is never changed');
+});
+
 test('the Assign list: by name, availability, fit, rating and license level', () => {
   const people = [
     { id: 1, name: 'Ace', level: 'National', rating: 100, fit: 'fit', reason: '' },

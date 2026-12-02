@@ -351,3 +351,11 @@ dialog .dd-menu { left: 0; right: 0; min-width: 0; max-height: 260px; }
 .filter-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--space-5); align-items: start; }
 .filter-group { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .filter-group > .caption { margin: 0; }
+
+/* ---------- Sortable table headers ---------- */
+.sort-button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.sort-button:hover { color: var(--brand-text); }
+.sort-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sort-arrow { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .4; }
+th[aria-sort="ascending"] .sort-arrow, th[aria-sort="descending"] .sort-arrow { opacity: 1; color: var(--brand-text); }
+th[aria-sort="ascending"], th[aria-sort="descending"] { color: var(--brand-ink); }
