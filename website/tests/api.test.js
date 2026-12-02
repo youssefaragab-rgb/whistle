@@ -747,3 +747,57 @@ test('an email link cannot accept a clashing game, and stops working for a deact
   assert.equal((await anon.get(`/api/offer-links/${token}`)).status, 404);
   await w.close();
 });
+
+/* ---------- schedule import ---------- */
+const SCHEDULE = [
+  'Date,Time,Home team,Away team,Venue,Field,Age group',
+  '12/12/2026,9:00 AM,Harbor FC,Summit,Cal Expo,Field 1,U12',
+  '12/12/2026,10:30 AM,Oak,Pine,Cal Expo,Field 2,U14',
+  '12/5/2026,4:30 PM,Surf,Legacy,Cal Expo,Field 3,U19',
+  'not a date,10:30 AM,Oak,Pine,Cal Expo,,',
+  '12/12/2026,9:00 AM,harbor fc,SUMMIT,cal expo,Field 1,U12',
+].join('\n');
+
+test('importing a schedule previews every row first, then adds only the good ones, each with three open slots', async () => {
+  const w = await world();
+  const preview = await w.boss.post('/api/games/import/preview', { csv: SCHEDULE });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.data.rows.map((r) => r.status), ['ok', 'ok', 'duplicate', 'error', 'duplicate']);
+  assert.match(preview.data.rows[2].error, /Already in your schedule/, 'the game made by the test setup is already there');
+  assert.match(preview.data.rows[4].error, /twice in this file/, 'case does not hide a repeat');
+  assert.deepEqual(preview.data.summary, { ok: 2, duplicates: 2, errors: 1 });
+  assert.equal((await w.boss.get('/api/games')).data.games.length, 1, 'a preview adds nothing');
+
+  const done = await w.boss.post('/api/games/import', { csv: SCHEDULE });
+  assert.equal(done.status, 201);
+  assert.equal(done.data.imported, 2);
+  const games = (await w.boss.get('/api/games')).data.games;
+  assert.equal(games.length, 3);
+  const added = games.find((g) => g.home === 'Harbor FC');
+  assert.deepEqual([added.date, added.start, added.venue, added.level], ['2026-12-12', 540, 'Cal Expo', 'U12']);
+  assert.deepEqual(added.slots.map((s) => [s.role, s.status, s.fee]), [['CR', 'open', 85], ['AR1', 'open', 60], ['AR2', 'open', 70]]);
+  assert.equal((await w.boss.post('/api/games/import', { csv: SCHEDULE })).data.imported, 0, 'importing the same file again adds nothing');
+  assert.equal((await w.boss.get('/api/games')).data.games.length, 3);
+  await w.close();
+});
+
+test('importing is for assignors only, rejects unusable files, and never reaches another league', async () => {
+  const w = await world();
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.post('/api/games/import', { csv: SCHEDULE })).status, 403, 'referees cannot import');
+  assert.equal((await alex.post('/api/games/import/preview', { csv: SCHEDULE })).status, 403);
+  assert.equal((await api(browser(w.base)).post('/api/games/import', { csv: SCHEDULE })).status, 401);
+  assert.equal((await w.boss.post('/api/games/import', {})).status, 400, 'no file');
+  assert.equal((await w.boss.post('/api/games/import', { csv: 'Date,Time\n1,2' })).status, 400, 'missing columns');
+  assert.equal((await w.boss.post('/api/games/import/preview', { csv: 42 })).status, 400);
+
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  const theirs = await boss2.post('/api/games/import', { csv: SCHEDULE });
+  assert.equal(theirs.data.imported, 3, 'the same games are new to them: our games do not count as theirs');
+  assert.equal((await w.boss.get('/api/games')).data.games.length, 1, 'their import did not touch our league');
+  assert.equal((await boss2.get('/api/games')).data.games.length, 3);
+  assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM games WHERE league_id = ?').get(w.leagueId).n, 1);
+  await w.close();
+});

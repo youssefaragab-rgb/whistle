@@ -50,7 +50,7 @@ async function readJson(req, limit = 100 * 1024) {
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml', '.csv': 'text/csv; charset=utf-8', '.png': 'image/png', '.json': 'application/json; charset=utf-8',
 };
 
 // Page files are served only from the public folder. ".." tricks are rejected.

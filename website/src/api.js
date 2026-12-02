@@ -2,6 +2,7 @@
 // Every route says who may use it. People only ever reach data from their own league.
 const auth = require('./auth');
 const rules = require('./rules');
+const schedule = require('./schedule');
 const { HttpError, sendJson, readJson } = require('./http');
 const { transaction } = require('./db');
 const { inviteEmail, offerEmail, resetEmail } = require('./mail');
@@ -363,6 +364,45 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
       return gameRow;
     });
     return { status: 201, data: { game: gamesView(user.league_id).find((g) => g.id === gameId) } };
+  });
+
+  /* ---------- schedule import (assignor) ---------- */
+  // The browser sends the file's text. The server reads and checks every row itself, and imports only into the assignor's league.
+  const gameKey = (g) => [g.date, g.start, g.home.toLowerCase(), g.away.toLowerCase(), g.venue.toLowerCase()].join('|');
+  function planImport(leagueId, csv) {
+    if (typeof csv !== 'string') throw new HttpError(400, 'Choose a file to import.');
+    const parsed = schedule.parseSchedule(csv);
+    if (parsed.problem) throw new HttpError(400, parsed.problem);
+    const known = new Set(db.prepare('SELECT date, start_min AS start, home, away, venue FROM games WHERE league_id = ?').all(leagueId).map(gameKey));
+    const inFile = new Set();
+    return parsed.rows.map((row) => {
+      if (row.error) return { ...row, status: 'error' };
+      const key = gameKey(row.game);
+      if (known.has(key)) return { ...row, status: 'duplicate', error: 'Already in your schedule.' };
+      if (inFile.has(key)) return { ...row, status: 'duplicate', error: 'Listed twice in this file.' };
+      inFile.add(key);
+      return { ...row, status: 'ok' };
+    });
+  }
+  const importSummary = (rows) => ({ ok: rows.filter((r) => r.status === 'ok').length, duplicates: rows.filter((r) => r.status === 'duplicate').length,
+    errors: rows.filter((r) => r.status === 'error').length });
+
+  route('POST', '/api/games/import/preview', 'assignor', async ({ body, user }) => {
+    const rows = planImport(user.league_id, body.csv);
+    return { rows: rows.map((r) => ({ line: r.line, status: r.status, error: r.error, game: r.game })), summary: importSummary(rows) };
+  });
+
+  route('POST', '/api/games/import', 'assignor', async ({ body, user }) => {
+    const rows = planImport(user.league_id, body.csv);
+    const fresh = rows.filter((r) => r.status === 'ok');
+    transaction(db, () => {
+      for (const { game } of fresh) {
+        const result = db.prepare(`INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(user.league_id, game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles);
+        for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(Number(result.lastInsertRowid), role);
+      }
+    });
+    return { status: 201, data: { imported: fresh.length, summary: importSummary(rows) } };
   });
 
   route('GET', '/api/slots/:id/candidates', 'assignor', async ({ params, user }) => {

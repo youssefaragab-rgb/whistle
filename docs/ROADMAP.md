@@ -32,6 +32,7 @@
 - Referees page (Phase 2, step 1): the assignor can edit a referee's name, level and phone, deactivate or reactivate them (blocked while they hold offered or confirmed games), and send a password reset link. Anyone can use "Forgot your password?" on the sign-in page. Reset links work once, for an hour.
 
 - Offer emails have an Accept / Decline link (Phase 2, step 2). It opens a page that needs no sign-in and shows the game; a button press answers. The link works for one offer, once, for 7 days, and stops working if the offer is answered, withdrawn or moved to someone else.
+- Schedule import (Phase 2, step 3): the Games page has an Import schedule button. The assignor picks a CSV saved from Excel or Google Sheets, sees every row marked Will add, Skipped (already there or repeated) or Problem (with the reason), and then adds the good ones. Up to 500 games at a time. Real Excel (.xlsx) files are not read directly, because that would need an extra software package.
 
 **Email setup (what is still needed from the owner)**
 
