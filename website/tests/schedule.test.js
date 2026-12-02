@@ -38,7 +38,7 @@ test('CSV: quotes, commas and line breaks inside quotes, blank lines, tabs and a
 test('a good file becomes games; header names can vary and columns can be in any order', () => {
   const { rows } = parseSchedule('Home Team,Away Team,Start Time,Game Date,Location,Division\nHarbor FC,Summit,4:30 PM,12/5/2026,Cal Expo,U19\n');
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0].game, { date: '2026-12-05', start: 990, home: 'Harbor FC', away: 'Summit', venue: 'Cal Expo', field: '', level: 'U19', miles: null });
+  assert.deepEqual(rows[0].game, { date: '2026-12-05', start: 990, home: 'Harbor FC', away: 'Summit', venue: 'Cal Expo', field: '', level: 'U19', miles: null, preset: '' });
   assert.equal(rows[0].error, '');
 });
 

@@ -13,10 +13,11 @@ const ALIASES = {
   field: ['field', 'pitch', 'fieldnumber', 'fieldno'],
   level: ['level', 'agegroup', 'division', 'age', 'bracket', 'ageandlevel', 'agelevel'],
   miles: ['miles', 'distance'],
+  preset: ['preset', 'gamepreset', 'paypreset'],
 };
 const REQUIRED = { date: 'Date', time: 'Time', home: 'Home team', away: 'Away team', venue: 'Venue' };
-const LIMITS = { home: 60, away: 60, venue: 60, field: 20, level: 40 };
-const LABEL = { home: 'Home team', away: 'Away team', venue: 'Venue', field: 'Field', level: 'Level' };
+const LIMITS = { home: 60, away: 60, venue: 60, field: 20, level: 40, preset: 40 };
+const LABEL = { home: 'Home team', away: 'Away team', venue: 'Venue', field: 'Field', level: 'Level', preset: 'Preset' };
 
 // Splits CSV text into rows of cells. Handles quotes, commas inside quotes, line breaks inside quotes and a leading BOM.
 // Text pasted from a spreadsheet is tab-separated, so the separator is taken from the first line.
@@ -105,7 +106,7 @@ function parseSchedule(text) {
     const line = i + 2;
     const date = parseDate(get('date'));
     const start = parseTime(get('time'));
-    const game = { date, start, home: get('home'), away: get('away'), venue: get('venue'), field: get('field'), level: get('level'), miles: null };
+    const game = { date, start, home: get('home'), away: get('away'), venue: get('venue'), field: get('field'), level: get('level'), miles: null, preset: get('preset') };
     const fail = (error) => ({ line, game, error });
     if (!get('date')) return fail('No date.');
     if (!date) return fail(`The date "${get('date')}" is not understood. Use a form like 12/5/2026 or 2026-12-05.`);

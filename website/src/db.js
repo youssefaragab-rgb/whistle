@@ -114,6 +114,21 @@ const MIGRATIONS = [
    );`,
   // 7: a referee's rating from 100 (the assignor's shortlist) to 400 (just starting out). Empty means not rated yet.
   `ALTER TABLE users ADD COLUMN rating INTEGER CHECK (rating IN (100, 150, 200, 250, 300, 350, 400));`,
+  // 8: game presets (a named length and pay, for example "U15 High Level") that a game can use, and a referee's US Soccer ID.
+  // A game with no preset uses the league's own length and pay.
+  `CREATE TABLE presets (
+     id INTEGER PRIMARY KEY,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     name TEXT NOT NULL,
+     game_length_min INTEGER NOT NULL,
+     fee_cr INTEGER NOT NULL,
+     fee_ar1 INTEGER NOT NULL,
+     fee_ar2 INTEGER NOT NULL
+   );
+   CREATE UNIQUE INDEX presets_by_name ON presets (league_id, name COLLATE NOCASE);
+   ALTER TABLE games ADD COLUMN preset_id INTEGER REFERENCES presets(id);
+   ALTER TABLE users ADD COLUMN ussf_id TEXT NOT NULL DEFAULT '';
+   ALTER TABLE users ADD COLUMN ussf_checked_at INTEGER;`,
 ];
 
 function open(file) {

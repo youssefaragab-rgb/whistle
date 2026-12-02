@@ -1,9 +1,10 @@
 // Made-up referees and games, for trying Whistle out. Everything here is easy to recognise and easy to remove:
 //   referees use an @test.whistle.invalid email (".invalid" can never receive mail, so nothing is ever delivered to them)
-//   games are played at venues whose names start with "Test "
+//   games are played at venues whose names start with "Test ", and the made-up presets are named "Test ..." too
 // Run from the command line:  node website/cli.js add-test-data  /  remove-test-data
 const auth = require('./auth');
 const { transaction } = require('./db');
+const rules = require('./rules');
 
 const TEST_DOMAIN = 'test.whistle.invalid';
 // A shared password for the made-up referees, so the referee side can be tried too. It only works for these made-up accounts.
@@ -33,6 +34,9 @@ function weekendDates(today) {
   const at = (days) => dateText(new Date(first.getFullYear(), first.getMonth(), first.getDate() + days));
   return { sat1: at(0), sun1: at(1), sat2: at(7), sun2: at(8) };
 }
+
+// Presets to try: a longer, better-paid one for top leagues and the oldest ages, and a shorter, lower-paid one for the youngest games.
+const PRESETS = [['Test High Level', 100, 110, 80, 80], ['Test Base', 80, 55, 40, 40]];
 
 const CLUBS = ['Lakeview Lions', 'Harbor Hawks', 'Summit Stars', 'Cedar Wolves', 'Oakridge Owls', 'Maple Rapids', 'Riverside Rays', 'Pine Valley FC', 'Granite Bay SC', 'Eastside Comets'];
 // day, minutes after midnight, level, venue, field
@@ -67,18 +71,29 @@ function addTestData(db, leagueId, { today = new Date() } = {}) {
       .run(leagueId, emailFor(name), name, 'referee', '', `(916) 555-01${pad(i)}`, `${100 + i * 37} ${STREETS[i % STREETS.length]}, ${CITIES[i % CITIES.length]}, CA`, rating, hash).lastInsertRowid));
     const byName = Object.fromEntries(REFEREES.map(([name], i) => [name, ids[i]]));
 
+    const presetIds = Object.fromEntries(PRESETS.map(([name, length, cr, ar1, ar2]) => [name, Number(db.prepare(
+      'INSERT INTO presets (league_id, name, game_length_min, fee_cr, fee_ar1, fee_ar2) VALUES (?, ?, ?, ?, ?, ?)').run(leagueId, name, length, cr, ar1, ar2).lastInsertRowid)]));
+    const presetFor = (level) => {
+      const { age, top } = rules.parseLevel(level);
+      return top || age >= 17 ? presetIds['Test High Level'] : age <= 12 ? presetIds['Test Base'] : null; // U13 to U16 use the league default
+    };
+
     const games = SCHEDULE.map(([day, start, level, venue, field], i) => {
       const home = CLUBS[i % CLUBS.length];
       const away = CLUBS[(i + 3 + (i % 3)) % CLUBS.length]; // always a different club from the home team
-      const gameId = Number(db.prepare('INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(leagueId, dates[day], start, home, away, level, venue, field, 5 + ((i * 7) % 30)).lastInsertRowid);
+      const gameId = Number(db.prepare('INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles, preset_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(leagueId, dates[day], start, home, away, level, venue, field, 5 + ((i * 7) % 30), presetFor(level)).lastInsertRowid);
       const slots = ['CR', 'AR1', 'AR2'].map((role) => Number(db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(gameId, role).lastInsertRowid));
       return { gameId, slots, date: dates[day] };
     });
 
     // A few games already staffed, so every status can be seen: two full confirmed crews, some offers waiting for an answer.
+    const feeOf = (gameIndex, role) => {
+      const preset = db.prepare('SELECT p.* FROM games g JOIN presets p ON p.id = g.preset_id WHERE g.id = ?').get(games[gameIndex].gameId);
+      return preset ? { CR: preset.fee_cr, AR1: preset.fee_ar1, AR2: preset.fee_ar2 }[role] : fees[role];
+    };
     const place = (gameIndex, slotIndex, name, status) => db.prepare('UPDATE slots SET user_id = ?, status = ?, fee = ? WHERE id = ?')
-      .run(byName[name], status, fees[['CR', 'AR1', 'AR2'][slotIndex]], games[gameIndex].slots[slotIndex]);
+      .run(byName[name], status, feeOf(gameIndex, ['CR', 'AR1', 'AR2'][slotIndex]), games[gameIndex].slots[slotIndex]);
     [['Avery Stone', 'confirmed'], ['Dana Whitfield', 'confirmed'], ['Gabe Lindqvist', 'confirmed']].forEach(([name, status], s) => place(6, s, name, status)); // U19 ECNL-RL
     [['Jules Abbott', 'confirmed'], ['Kai Tanaka', 'confirmed'], ['Lena Ortiz', 'confirmed']].forEach(([name, status], s) => place(2, s, name, status)); // U14 Boys
     place(4, 0, 'Jules Abbott', 'offered'); place(4, 1, 'Hana Park', 'offered');
@@ -93,7 +108,7 @@ function addTestData(db, leagueId, { today = new Date() } = {}) {
     markAway('Eli Navarro', dates.sun1, 'partial', 720, 1200);
     markAway('Hana Park', dates.sat2, 'partial', 480, 840);
     markAway('Owen Patel', dates.sat1, 'all');
-    return { referees: ids.length, games: games.length };
+    return { referees: ids.length, games: games.length, presets: PRESETS.length };
   });
 }
 
@@ -109,7 +124,9 @@ function removeTestData(db, leagueId) {
       db.prepare('DELETE FROM users WHERE id = ?').run(id);
     }
     const games = db.prepare(`DELETE FROM games WHERE league_id = ? AND venue LIKE 'Test %'`).run(leagueId).changes;
-    return { referees: testers.length, games: Number(games) };
+    // The test presets go too, unless a real game has started using one (then it stays, so no real game changes).
+    const presets = db.prepare(`DELETE FROM presets WHERE league_id = ? AND name LIKE 'Test %' AND id NOT IN (SELECT preset_id FROM games WHERE preset_id IS NOT NULL)`).run(leagueId).changes;
+    return { referees: testers.length, games: Number(games), presets: Number(presets) };
   });
 }
 

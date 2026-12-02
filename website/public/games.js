@@ -1,7 +1,7 @@
 // Assignor: Games page.
 const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['confirmed', 'Confirmed'], ['conflict', 'Conflict']];
 const asked = new URLSearchParams(location.search).get('show');
-const view = { games: [], filter: FILTERS.some(([key]) => key === asked) ? asked : 'all', query: '' };
+const view = { games: [], presets: [], filter: FILTERS.some(([key]) => key === asked) ? asked : 'all', query: '' };
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
 // A slot shows as a conflict when the server found a clash; otherwise its own status.
@@ -9,7 +9,9 @@ const shownStatus = (s) => (s.conflict ? 'conflict' : s.status);
 const matches = (s, filter) => (filter === 'conflict' ? Boolean(s.conflict) : s.status === filter);
 
 async function load() {
-  view.games = (await api.get('/api/games')).games;
+  const [games, presets] = await Promise.all([api.get('/api/games'), api.get('/api/presets')]);
+  view.games = games.games;
+  view.presets = presets.presets;
   render();
 }
 
@@ -30,7 +32,7 @@ function gameHtml(game) {
     <button type="button" class="btn btn-secondary" data-assign="${s.id}" data-key="slot-${s.id}" aria-label="Replace ${s.role} on ${esc(teams(game))}">Replace ${s.role}</button></div>`).join('');
   return `<article class="card game">
     <div><div class="game-time num">${clock(game.start)}</div><div class="caption">${dayText(game.date)}</div></div>
-    <div><div class="game-head"><div><h3>${esc(teams(game))}</h3><div class="caption">${esc([game.level, place(game)].filter(Boolean).join(' · '))}</div></div>
+    <div><div class="game-head"><div><h3>${esc(teams(game))}</h3><div class="caption">${esc([game.level, game.preset && game.preset.name, place(game)].filter(Boolean).join(' · '))}</div></div>
       <button type="button" class="btn btn-ghost" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}Edit</button></div>
       <ul class="slots" aria-label="Referees">${game.slots.map(slotHtml).join('')}</ul>${notes}</div>
   </article>`;
@@ -101,7 +103,7 @@ const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m %
 
 // One form for adding a game and for editing one. Pass a game to edit it.
 function openGameForm(game = null) {
-  const v = game || { home: '', away: '', date: '', start: null, level: '', venue: '', field: '', miles: null };
+  const v = game || { home: '', away: '', date: '', start: null, level: '', venue: '', field: '', miles: null, preset: null };
   const field = (id, label, type = 'text', extra = '', value = '') =>
     `<label class="field" for="${id}">${label}${extra.includes('required') ? ' *' : ''}<input class="input" id="${id}" name="${id}" type="${type}" value="${esc(value ?? '')}" ${extra}></label>`;
   const sheet = openSheet(game ? 'Edit game' : 'New game', game ? 'Referees stay on the game. A new date or time may show a conflict.' : 'It starts with three open referee slots.', `
@@ -110,6 +112,8 @@ function openGameForm(game = null) {
       <div class="two">${field('date', 'Date', 'date', 'required', v.date)}${field('time', 'Start time', 'time', 'required', v.start === null ? '' : hhmm(v.start))}</div>
       ${field('level', 'Age group and level', 'text', 'maxlength="40" placeholder="U15 Boys, or U17 ECNL" aria-describedby="level-help"', v.level)}
       <p class="caption" id="level-help">Start with the age, like U15. Add ECNL, MLS Next, N1 or Elite for a top league. This is how referees are matched to the game.</p>
+      ${pills({ name: 'presetId', legend: 'Preset', options: [['', 'Default'], ...view.presets.map((p) => [p.id, p.name])], value: v.preset ? v.preset.id : '' })}
+      <p class="caption">${view.presets.length ? 'A preset sets the game length and what referees are paid. Default uses the numbers on your Settings page.' : 'No presets yet. Add them on the <a href="/settings">Settings page</a> to give different games their own length and pay.'}</p>
       <div class="two">${field('venue', 'Venue', 'text', 'required maxlength="60"', v.venue)}${field('field', 'Field', 'text', 'maxlength="20" placeholder="Field 1"', v.field)}</div>
       ${field('miles', 'Miles from the club (optional)', 'number', 'min="0" max="1000" step="1" inputmode="numeric"', v.miles)}
       <p class="error" id="form-error" role="alert"></p>
@@ -131,7 +135,7 @@ function openGameForm(game = null) {
     const value = Object.fromEntries(new FormData(event.target));
     const [h, m] = value.time.split(':').map(Number);
     const payload = { home: value.home, away: value.away, date: value.date, start: h * 60 + m, level: value.level, venue: value.venue, field: value.field,
-      miles: value.miles === '' ? null : Number(value.miles) };
+      miles: value.miles === '' ? null : Number(value.miles), presetId: value.presetId === '' || value.presetId === undefined ? null : Number(value.presetId) };
     await busy($('[type=submit]', sheet), async () => {
       try {
         if (game) {
@@ -180,7 +184,7 @@ async function openReferee(refId, fromSlotId = null) {
   const fromSlot = fromGame && fromGame.slots.find((s) => s.id === fromSlotId);
   const detail = (label, value, href) => `<div><dt class="caption">${label}</dt><dd>${value ? (href ? `<a href="${href}">${esc(value)}</a>` : esc(value)) : '<span class="muted">Not added</span>'}</dd></div>`;
   const sheet = openSheet(r.name, `${r.level || 'No level set'} · ${ratingText(r.rating)}${r.active ? '' : ' · Inactive'}`, `
-    <dl class="details">${detail('Email', r.email, `mailto:${encodeURI(r.email)}`)}${detail('Phone', r.phone, r.phone ? `tel:${r.phone.replace(/[^0-9+]/g, '')}` : '')}${detail('Address', r.address)}</dl>
+    <dl class="details">${detail('Email', r.email, `mailto:${encodeURI(r.email)}`)}${detail('Phone', r.phone, r.phone ? `tel:${r.phone.replace(/[^0-9+]/g, '')}` : '')}${detail('Address', r.address)}${detail('US Soccer ID', r.ussfId ? `${r.ussfId}${r.ussfCheckedAt ? ' (checked)' : ' (not checked)'}` : '')}</dl>
     <p class="caption">Contact details and address are added on the <a href="/referees">Referees page</a>.</p>
     ${fromSlot ? `<button type="button" class="btn btn-secondary" id="unassign-here">Unassign from ${esc(teams(fromGame))}, ${fromSlot.role}</button>` : ''}
     <div class="stack"><div class="row between"><h3>Upcoming games (${assignments.length})</h3>

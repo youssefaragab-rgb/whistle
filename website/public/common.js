@@ -22,8 +22,14 @@ const ICONS = {
   file: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
 };
 // Referee ratings, 100 (the assignor's shortlist) to 400 (just starting out). See the Referee rating guide in Files.
-const RATING_NAMES = { 100: 'Shortlist', 150: 'Center, all games', 200: 'AR, all games', 250: 'Lower levels, all ages', 300: 'Center up to U15', 350: 'Center U12', 400: 'Just starting out' };
-const ratingText = (rating) => (rating ? `${rating} · ${RATING_NAMES[rating]}` : 'Not rated');
+const RATINGS = [100, 150, 200, 250, 300, 350, 400];
+const ratingText = (rating) => (rating ? String(rating) : 'Not rated');
+// A referee's US Soccer license level, lowest to highest.
+const REF_LEVELS = ['Grassroots', 'Regional', 'State', 'National', 'Pro', 'FIFA'];
+// A row of choice buttons in the same style as the Games filters. Only one can be chosen. Options are [value, label] pairs.
+// It is a group of radio buttons underneath, so the keyboard (arrow keys) and screen readers work as they should.
+const pills = ({ name, legend, options, value, numeric = false }) => `<fieldset class="pills${numeric ? ' pills-num' : ''}"><legend>${esc(legend)}</legend>${options.map(([v, label]) =>
+  `<label class="pill"><input type="radio" name="${esc(name)}" value="${esc(v)}"${String(value ?? '') === String(v) ? ' checked' : ''}><span>${esc(label)}</span></label>`).join('')}</fieldset>`;
 const FIT_TEXT = { fit: 'Good fit', stretch: 'Stretch', no: 'Not suited', unrated: 'Not rated' };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 

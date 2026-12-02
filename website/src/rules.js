@@ -10,13 +10,15 @@ const clock = (m) => `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).p
 //   otherGames    games the referee already holds (offered or confirmed)
 //   availability  their entry for that date, or null if they have not set one
 function blocker({ game, otherGames = [], availability = null, gameLength = GAME_LENGTH }) {
+  // Each game can have its own length (from its preset). Two games clash when their time spans overlap.
+  const lengthOf = (g) => g.length_min ?? gameLength;
   const clash = otherGames.find((other) => other.id !== game.id && other.date === game.date
-    && Math.abs(other.start_min - game.start_min) < gameLength);
+    && game.start_min < other.start_min + lengthOf(other) && other.start_min < game.start_min + lengthOf(game));
   if (clash) return `Already on the ${clock(clash.start_min)} game`;
   if (!availability) return ''; // nothing set: no restriction
   if (availability.status === 'out') return 'Marked not available';
   if (availability.status === 'partial'
-    && (game.start_min < availability.from_min || game.start_min + gameLength > availability.to_min)) {
+    && (game.start_min < availability.from_min || game.start_min + lengthOf(game) > availability.to_min)) {
     return `Only available ${clock(availability.from_min)} to ${clock(availability.to_min)}`;
   }
   return '';
@@ -50,7 +52,14 @@ const isDate = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.tes
 /* ---------- referee ratings (see the "Referee rating guide" file) ---------- */
 // 100 is the assignor's shortlist, 150 the most experienced regular, up to 400 for people just starting out.
 const RATINGS = [100, 150, 200, 250, 300, 350, 400];
-const RATING_NAMES = { 100: 'Shortlist', 150: 'Center, all games', 200: 'AR, all games', 250: 'Lower levels, all ages', 300: 'Center up to U15', 350: 'Center U12', 400: 'Just starting out' };
+// A referee's US Soccer license level, lowest to highest. Whistle cannot look a license up from its ID (US Soccer has no public
+// lookup), so the assignor picks the level and marks the license as checked.
+const REF_LEVELS = ['Grassroots', 'Regional', 'State', 'National', 'Pro', 'FIFA'];
+// US Soccer IDs are long numbers, often written with dashes or spaces. Returns the digits, or null if it does not look like one.
+function cleanUssfId(value) {
+  const digits = String(value ?? '').replace(/[\s-]/g, '');
+  return /^\d{8,20}$/.test(digits) ? digits : null;
+}
 
 // Reads a game's level text, such as "U15 Boys" or "U17 ECNL". The age is the number after the U. Words like N1, MLS Next,
 // ECNL, ECNL-RL, "top" or "elite" mark a top league. A level with no U-number is treated as the oldest age, to be careful.
@@ -86,4 +95,4 @@ const gamePriority = (level) => (level.top ? 100 : 0) + (level.age ?? 19);
 const FIT_ORDER = { fit: 0, stretch: 1, unrated: 2, no: 3 };
 
 module.exports = {
-  RATINGS, RATING_NAMES, parseLevel, fitFor, gamePriority, FIT_ORDER, GAME_LENGTH, ALL_DAY, FEES, clock, blocker, checkAvailability, checkSettings, isDate };
+  RATINGS, REF_LEVELS, cleanUssfId, parseLevel, fitFor, gamePriority, FIT_ORDER, GAME_LENGTH, ALL_DAY, FEES, clock, blocker, checkAvailability, checkSettings, isDate };

@@ -22,7 +22,7 @@ function setup() {
 test('adds rated made-up referees and two weekends of games, clearly labelled', () => {
   const { db, leagueId } = setup();
   const made = addTestData(db, leagueId, { today: TODAY });
-  assert.deepEqual(made, { referees: 19, games: 23 });
+  assert.deepEqual(made, { referees: 19, games: 23, presets: 2 });
   assert.equal(hasTestData(db, leagueId), true);
 
   const testers = db.prepare(`SELECT * FROM users WHERE email LIKE ?`).all(`%@${TEST_DOMAIN}`);
@@ -47,8 +47,15 @@ test('some slots are staffed so every status can be seen, with the league fees l
   addTestData(db, leagueId, { today: TODAY });
   const staffed = db.prepare(`SELECT s.*, g.date, g.start_min FROM slots s JOIN games g ON g.id = s.game_id WHERE g.venue LIKE 'Test %' AND s.status <> 'open'`).all();
   assert.ok(staffed.some((s) => s.status === 'confirmed') && staffed.some((s) => s.status === 'offered'));
-  const fees = { CR: 85, AR1: 60, AR2: 70 };
-  assert.ok(staffed.every((s) => s.fee === fees[s.role]), 'fees match the league pay');
+  const payFor = (slot) => {
+    const row = db.prepare(`SELECT COALESCE(p.fee_cr, l.fee_cr) cr, COALESCE(p.fee_ar1, l.fee_ar1) ar1, COALESCE(p.fee_ar2, l.fee_ar2) ar2
+      FROM games g JOIN leagues l ON l.id = g.league_id LEFT JOIN presets p ON p.id = g.preset_id WHERE g.id = ?`).get(slot.game_id);
+    return { CR: row.cr, AR1: row.ar1, AR2: row.ar2 }[slot.role];
+  };
+  assert.ok(staffed.every((s) => s.fee === payFor(s)), 'locked pay matches what the game pays (its preset, or the league)');
+  const presetGames = db.prepare(`SELECT COUNT(*) n FROM games WHERE venue LIKE 'Test %' AND preset_id IS NOT NULL`).get().n;
+  assert.ok(presetGames > 0 && presetGames < 23, 'some games use a preset and some use the default');
+  assert.equal(db.prepare(`SELECT COUNT(*) n FROM presets WHERE name LIKE 'Test %'`).get().n, 2);
   const seen = new Set();
   for (const s of staffed) {
     const key = `${s.user_id}|${s.date}`;
@@ -82,7 +89,8 @@ test('removing takes out exactly the test data and leaves real people and games 
   db.prepare(`UPDATE slots SET user_id = ?, status = 'offered', fee = 60 WHERE game_id = ? AND role = 'AR1'`).run(tester, gameId);
 
   const gone = removeTestData(db, leagueId);
-  assert.deepEqual(gone, { referees: 19, games: 23 });
+  assert.deepEqual(gone, { referees: 19, games: 23, presets: 2 });
+  assert.equal(count(db, 'SELECT COUNT(*) n FROM presets'), 0, 'the test presets are gone');
   assert.equal(hasTestData(db, leagueId), false);
   assert.equal(count(db, `SELECT COUNT(*) n FROM games WHERE venue LIKE 'Test %'`), 0);
   assert.equal(count(db, 'SELECT COUNT(*) n FROM users'), 2, 'only the real assignor and referee remain');
@@ -93,7 +101,7 @@ test('removing takes out exactly the test data and leaves real people and games 
     'the real offer is kept, and the slot offered to a made-up referee is open again');
   assert.equal(count(db, 'SELECT COUNT(*) n FROM slots'), 3, 'no leftover test slots');
   assert.equal(count(db, 'SELECT COUNT(*) n FROM availability'), 0);
-  assert.deepEqual(removeTestData(db, leagueId), { referees: 0, games: 0 }, 'removing again is harmless');
+  assert.deepEqual(removeTestData(db, leagueId), { referees: 0, games: 0, presets: 0 }, 'removing again is harmless');
   addTestData(db, leagueId, { today: TODAY }); // and it can be added again afterwards
   assert.equal(count(db, 'SELECT COUNT(*) n FROM users'), 21);
   db.close();

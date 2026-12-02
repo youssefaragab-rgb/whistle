@@ -1220,3 +1220,159 @@ test('suggestions are for assignors only and never reach another league', async 
   assert.ok(!ours.picks.some((p) => p.userId === zed), 'their referee is never suggested to us');
   await w.close();
 });
+
+/* ---------- game presets (length and pay), referee license level and US Soccer ID ---------- */
+const HL = { name: 'U15 HL', gameLength: 120, fees: { CR: 100, AR1: 75, AR2: 75 } };
+const BASE = { name: 'U15 B', gameLength: 80, fees: { CR: 60, AR1: 45, AR2: 45 } };
+const makePreset = async (w, body) => (await w.boss.post('/api/presets', body)).data.presets.find((p) => p.name === body.name);
+
+test('an assignor can make, edit and delete presets; they are checked and kept per league', async () => {
+  const w = await world();
+  assert.deepEqual((await w.boss.get('/api/presets')).data.presets, []);
+  const made = await w.boss.post('/api/presets', HL);
+  assert.equal(made.status, 201);
+  const hl = made.data.presets[0];
+  assert.deepEqual([hl.name, hl.gameLength, hl.fees.CR, hl.games], ['U15 HL', 120, 100, 0]);
+  assert.equal((await w.boss.post('/api/presets', { ...BASE, name: 'u15 hl' })).status, 409, 'names are unique, ignoring capitals');
+  assert.equal((await w.boss.post('/api/presets', { ...BASE, name: '' })).status, 400);
+  assert.equal((await w.boss.post('/api/presets', { ...BASE, gameLength: 10 })).status, 400, 'length is checked like the league setting');
+  assert.equal((await w.boss.post('/api/presets', { ...BASE, fees: { CR: -1, AR1: 1, AR2: 1 } })).status, 400);
+  const base = await makePreset(w, BASE);
+  assert.equal((await w.boss.put(`/api/presets/${base.id}`, { ...BASE, name: 'U15 Base', fees: { CR: 65, AR1: 50, AR2: 50 } })).data.presets.find((p) => p.id === base.id).fees.CR, 65);
+  assert.equal((await w.boss.put(`/api/presets/${base.id}`, { ...BASE, name: 'U15 HL' })).status, 409, 'cannot take another preset\'s name');
+  assert.equal((await w.boss.put(`/api/presets/${base.id}`, { ...BASE, name: 'U15 Base' })).status, 200, 'but can keep its own');
+
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.get('/api/presets')).status, 403);
+  assert.equal((await alex.post('/api/presets', HL)).status, 403);
+
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  assert.deepEqual((await boss2.get('/api/presets')).data.presets, [], 'they see none of ours');
+  assert.equal((await boss2.post('/api/presets', HL)).status, 201, 'the same name is fine in another league');
+  assert.equal((await boss2.put(`/api/presets/${hl.id}`, HL)).status, 404, 'they cannot edit ours');
+  assert.equal((await boss2.del(`/api/presets/${hl.id}`)).status, 404, 'or delete it');
+  assert.equal((await w.boss.get('/api/presets')).data.presets.length, 2, 'ours are unchanged');
+  assert.equal((await w.boss.del(`/api/presets/${base.id}`)).data.presets.length, 1);
+  await w.close();
+});
+
+test('a game uses its preset\'s length and pay; no preset means the league settings; other leagues\' presets are refused', async () => {
+  const w = await world();
+  const hl = await makePreset(w, HL);
+  const plain = w.game;
+  assert.deepEqual([plain.length, plain.preset, plain.slots[0].fee], [90, null, 85], 'no preset: the league default');
+  const withPreset = (await w.boss.post('/api/games', { ...GAME, home: 'P1', away: 'P2', date: '2026-12-12', start: 600, presetId: hl.id })).data.game;
+  assert.deepEqual([withPreset.length, withPreset.preset.name], [120, 'U15 HL']);
+  assert.deepEqual(withPreset.slots.map((s) => s.fee), [100, 75, 75], 'the preset pay is shown on open slots');
+  assert.equal((await w.boss.get(`/api/slots/${withPreset.slots[1].id}/candidates`)).data.slot.fee, 75);
+
+  // editing a game's preset
+  const edited = await w.boss.put(`/api/games/${plain.id}`, { ...GAME, presetId: hl.id });
+  assert.deepEqual(edited.data.game.slots.map((s) => s.fee), [100, 75, 75]);
+  assert.equal((await w.boss.put(`/api/games/${plain.id}`, { ...GAME, presetId: null })).data.game.preset, null, 'and removing it');
+
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  assert.equal((await boss2.post('/api/games', { ...GAME, presetId: hl.id })).status, 400, 'a game cannot use another league\'s preset');
+  assert.equal((await w.boss.post('/api/games', { ...GAME, presetId: 99999 })).status, 400);
+  assert.equal((await w.boss.post('/api/games', { ...GAME, presetId: 'x' })).status, 400);
+  await w.close();
+});
+
+test('pay is locked when offered, even if the preset or the game\'s preset changes afterwards', async () => {
+  const w = await world();
+  const hl = await makePreset(w, HL);
+  const game = (await w.boss.post('/api/games', { ...GAME, home: 'P1', away: 'P2', date: '2026-12-12', start: 600, presetId: hl.id })).data.game;
+  await w.boss.post(`/api/slots/${game.slots[0].id}/offer`, { userId: w.people.alex });
+  await w.boss.put(`/api/presets/${hl.id}`, { ...HL, fees: { CR: 999, AR1: 1, AR2: 1 } });
+  let g = (await w.boss.get('/api/games')).data.games.find((x) => x.id === game.id);
+  assert.equal(g.slots[0].fee, 100, 'the offered referee keeps the pay they were offered');
+  assert.equal(g.slots[1].fee, 1, 'open slots follow the edited preset');
+  await w.boss.put(`/api/games/${game.id}`, { ...GAME, home: 'P1', away: 'P2', date: '2026-12-12', start: 600, presetId: null });
+  g = (await w.boss.get('/api/games')).data.games.find((x) => x.id === game.id);
+  assert.equal(g.slots[0].fee, 100, 'still locked after the game moves to another preset');
+  assert.equal(g.slots[1].fee, 60, 'and open slots now use the league pay for AR1');
+  await w.close();
+});
+
+test('clashes use each game\'s own length', async () => {
+  const w = await world();
+  const long = await makePreset(w, { name: 'Long', gameLength: 150, fees: { CR: 90, AR1: 60, AR2: 60 } });
+  const short = await makePreset(w, { name: 'Short', gameLength: 45, fees: { CR: 50, AR1: 40, AR2: 40 } });
+  const first = (await w.boss.post('/api/games', { ...GAME, home: 'A', away: 'B', date: '2026-12-12', start: 600, presetId: long.id })).data.game;
+  const later = (await w.boss.post('/api/games', { ...GAME, home: 'C', away: 'D', date: '2026-12-12', start: 720, presetId: short.id })).data.game; // 2 hours after the first starts
+  const after = (await w.boss.post('/api/games', { ...GAME, home: 'E', away: 'F', date: '2026-12-12', start: 780, presetId: short.id })).data.game; // 3 hours after
+  assert.equal((await w.boss.post(`/api/slots/${first.slots[0].id}/offer`, { userId: w.people.alex })).status, 200);
+  const blocked = await w.boss.post(`/api/slots/${later.slots[0].id}/offer`, { userId: w.people.alex });
+  assert.equal(blocked.status, 409, 'a 150 minute game is still running 2 hours in, where a 90 minute one would be over');
+  assert.match(blocked.data.error, /Already on the/);
+  assert.equal((await w.boss.post(`/api/slots/${after.slots[0].id}/offer`, { userId: w.people.alex })).status, 200, 'but not 3 hours in');
+  // a short game does not clash 60 minutes later, where the league's 90 minutes would
+  const quick = (await w.boss.post('/api/games', { ...GAME, home: 'G', away: 'H', date: '2026-12-13', start: 600, presetId: short.id })).data.game;
+  const next = (await w.boss.post('/api/games', { ...GAME, home: 'I', away: 'J', date: '2026-12-13', start: 660, presetId: short.id })).data.game;
+  await w.boss.post(`/api/slots/${quick.slots[0].id}/offer`, { userId: w.people.dana });
+  assert.equal((await w.boss.post(`/api/slots/${next.slots[0].id}/offer`, { userId: w.people.dana })).status, 200, '45 minute games an hour apart are fine');
+
+  // availability must cover the game's own length
+  const alex2 = await w.login('alex@example.com');
+  await alex2.put('/api/availability/2026-12-14', { status: 'partial', from: 540, to: 720 });
+  const g150 = (await w.boss.post('/api/games', { ...GAME, home: 'K', away: 'L', date: '2026-12-14', start: 600, presetId: long.id })).data.game; // 10:00 to 12:30
+  const g90 = (await w.boss.post('/api/games', { ...GAME, home: 'M', away: 'N', date: '2026-12-14', start: 600 })).data.game; // 10:00 to 11:30
+  assert.equal((await w.boss.post(`/api/slots/${g150.slots[0].id}/offer`, { userId: w.people.alex })).status, 409, 'the long game runs past their availability');
+  assert.equal((await w.boss.post(`/api/slots/${g90.slots[0].id}/offer`, { userId: w.people.alex })).status, 200);
+  await w.close();
+});
+
+test('a preset in use cannot be deleted, and the import can name a preset', async () => {
+  const w = await world();
+  const hl = await makePreset(w, HL);
+  await w.boss.post('/api/games', { ...GAME, home: 'P1', away: 'P2', date: '2026-12-12', start: 600, presetId: hl.id });
+  const refused = await w.boss.del(`/api/presets/${hl.id}`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error, /1 game uses "U15 HL"/);
+  assert.equal((await w.boss.get('/api/presets')).data.presets[0].games, 1);
+
+  const csv = ['Date,Time,Home team,Away team,Venue,Preset', '12/19/2026,9:00 AM,A,B,Park,u15 hl', '12/19/2026,10:30 AM,C,D,Park,', '12/19/2026,12:00 PM,E,F,Park,Nope'].join('\n');
+  const preview = (await w.boss.post('/api/games/import/preview', { csv })).data;
+  assert.deepEqual(preview.rows.map((r) => r.status), ['ok', 'ok', 'error']);
+  assert.match(preview.rows[2].error, /no preset called "Nope"/);
+  assert.equal((await w.boss.post('/api/games/import', { csv })).data.imported, 2);
+  const games = (await w.boss.get('/api/games')).data.games;
+  assert.equal(games.find((g) => g.home === 'A').preset.name, 'U15 HL', 'the name matches ignoring capitals');
+  assert.equal(games.find((g) => g.home === 'C').preset, null);
+
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  const theirs = (await boss2.post('/api/games/import/preview', { csv })).data;
+  assert.equal(theirs.rows[0].status, 'error', 'our preset name means nothing to another league');
+  await w.close();
+});
+
+test('a referee\'s license level is one of the US Soccer levels, and the US Soccer ID can be marked checked', async () => {
+  const w = await world();
+  const put = (body) => w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', ...body });
+  for (const level of ['Grassroots', 'Regional', 'State', 'National', 'Pro', 'FIFA']) assert.equal((await put({ level })).status, 200, level);
+  assert.equal((await put({ level: 'Super' })).status, 400);
+  assert.equal((await put({ level: '' })).data.referee.level, '', 'a level can be cleared');
+
+  const set = await put({ level: 'National', ussfId: '2000-1234 5678-9012' });
+  assert.equal(set.data.referee.ussfId, '2000123456789012', 'dashes and spaces are removed');
+  assert.equal(set.data.referee.ussfCheckedAt, null, 'a new ID starts unchecked');
+  assert.equal((await put({ ussfId: '12ab' })).status, 400);
+  assert.equal((await put({ ussfId: '123' })).status, 400);
+  const checked = await put({ ussfId: '2000123456789012', ussfChecked: true });
+  assert.equal(checked.data.referee.ussfCheckedAt, w.clock.t, 'the day it was checked is recorded');
+  w.clock.t += 86400000;
+  assert.equal((await put({ ussfId: '2000123456789012', ussfChecked: true })).data.referee.ussfCheckedAt, checked.data.referee.ussfCheckedAt, 'checking again keeps the first date');
+  assert.equal((await put({ ussfId: '2000123456789013' })).data.referee.ussfCheckedAt, null, 'changing the ID clears the check');
+  assert.equal((await put({ ussfId: '', ussfChecked: true })).status, 400, 'cannot mark an empty ID as checked');
+  assert.equal((await put({ ussfChecked: false })).data.referee.ussfCheckedAt, null);
+  assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).ussfId, '2000123456789013');
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', ussfChecked: true, ussfId: '2000123456789013' })).status, 403, 'referees cannot mark themselves checked');
+  await w.close();
+});

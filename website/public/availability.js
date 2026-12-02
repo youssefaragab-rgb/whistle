@@ -77,7 +77,7 @@ function edit(key) {
     if (draft.to <= draft.from) draft.to = Math.min(draft.from + 60, 1320);
     $('#to', sheet).innerHTML = options(draft.from + 30, 1320, draft.to);
     $('#length b', sheet).textContent = `Available for ${hoursText(draft.to - draft.from)}`;
-    const missed = booked.some((g) => draft.status === 'out' || (draft.status === 'partial' && (g.start < draft.from || g.start + gameLength > draft.to)));
+    const missed = booked.some((g) => draft.status === 'out' || (draft.status === 'partial' && (g.start < draft.from || g.start + (g.length ?? gameLength) > draft.to)));
     $('#warning', sheet).textContent = missed ? 'Heads up: this does not cover your confirmed game. Saving will not cancel it, so tell your assignor.' : '';
   };
   sheet.querySelectorAll('input[name="status"]').forEach((radio) => radio.addEventListener('change', () => {

@@ -38,8 +38,12 @@
 
 - Referees are emailed when they are taken off a game (one at a time, in a batch, or replaced by someone else), when a game they hold changes teams, date, time or place, and when an assignor undoes an unassign (a correction email). Changing only the level or miles sends nothing. A failed email never blocks the change.
 - Referee ratings (Phase 2, step 4): the assignor sets each referee's rating, 100 to 400, in Manage on the Referees page. The Assign list is ranked (free, then best fit, then better rating, then lighter day). Games has a Suggest assignments button: it fills open slots of upcoming games on paper, biggest games first, and the assignor reviews and offers only what they keep. Referees with no rating are left out of suggestions.
+- Game presets: the assignor makes named presets on the Settings page (a game length and pay for Center, AR 1 and AR 2, for example U15 High Level and U15 Base) and picks one when adding or editing a game, or in a Preset column of an imported schedule. A game with no preset uses the league's default length and pay. Pay is still locked when a referee is offered a game. A preset that games use cannot be deleted. Clashes now use each game's own length (two games clash when their times overlap). The preset is the place to add other per-game settings later.
+- Referees have a US Soccer license level (Grassroots, Regional, State, National, Pro, FIFA), a US Soccer ID, and a "license checked" mark set by the assignor. The rating selector is now a row of buttons showing only the number.
 
 **Not built yet, noticed while doing the above**
+
+- Whistle cannot check a license from a US Soccer ID. US Soccer has no public lookup that we could find; the grade is visible only inside its own Learning Center login. Doing it automatically would need access from US Soccer, or the referee uploading a screenshot of their license for the assignor to check.
 
 - Distance is not used when ranking or suggesting referees. Whistle does not know where referees live relative to a venue. Needs a referee home location and a way to measure distance (a mapping service or a zip-code table).
 - "Top league" and the game's age are read from the level text (for example "U17 ECNL"). A separate Top league checkbox on the game would be less fragile.
