@@ -54,6 +54,7 @@ const endSession = (db, token) => db.prepare('DELETE FROM sessions WHERE token_h
 const purgeExpired = (db, now = Date.now()) => {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   db.prepare('DELETE FROM password_resets WHERE expires_at <= ?').run(now);
+  db.prepare('DELETE FROM offer_links WHERE expires_at <= ?').run(now);
   db.prepare('DELETE FROM invites WHERE accepted_at IS NULL AND expires_at <= ?').run(now - 30 * 86400000);
 };
 

@@ -7,6 +7,7 @@ const { transaction } = require('./db');
 const { inviteEmail, offerEmail, resetEmail } = require('./mail');
 
 const INVITE_DAYS = 7;
+const OFFER_LINK_DAYS = 7;
 const UNDO_SECONDS = 60;
 const ROLE_ORDER = "CASE s.role WHEN 'CR' THEN 1 WHEN 'AR1' THEN 2 ELSE 3 END";
 
@@ -76,6 +77,8 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   // Records who held a slot before this change, so the person who made it can undo within a minute.
   // The fee is fixed when a slot is offered, and cleared when it goes back to open.
   function changeSlot(slot, actorId, userId, status) {
+    // Any change to a slot makes its old email link useless.
+    db.prepare('DELETE FROM offer_links WHERE slot_id = ?').run(slot.id);
     const fee = status === 'open' ? null : (slot.fee ?? settingsFor(slot.league_id).fees[slot.role]);
     db.prepare(`UPDATE slots SET user_id = ?, status = ?, fee = ?, undo_user_id = ?, undo_status = ?, undo_fee = ?, undo_by = ?, undo_until = ? WHERE id = ?`)
       .run(userId, status, fee, slot.user_id, slot.status, slot.fee, actorId, now() + UNDO_SECONDS * 1000, slot.id);
@@ -389,8 +392,11 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     changeSlot(slot, user.id, target.id, 'offered');
     // Tell the referee by email. A failed email never stops the offer, and the offer is also waiting on their Home page.
     const fee = db.prepare('SELECT fee FROM slots WHERE id = ?').get(slot.id).fee;
+    const answerToken = auth.newToken();
+    db.prepare('INSERT INTO offer_links (slot_id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)')
+      .run(slot.id, target.id, auth.fingerprint(answerToken), now() + OFFER_LINK_DAYS * 86400000);
     Promise.resolve().then(() => mail.send({ to: target.email, ...offerEmail({ name: target.name, assignorName: user.name, leagueName: user.league_name,
-      game, role: slot.role, fee, link: `${config.baseUrl}/home` }) }))
+      game, role: slot.role, fee, link: `${config.baseUrl}/home`, answerLink: `${config.baseUrl}/offer/${answerToken}` }) }))
       .catch((error) => console.error(`[mail] could not send an offer email: ${error.message}`));
     return { slot: { id: slot.id, status: 'offered', ref: { id: target.id, name: target.name } } };
   });
@@ -404,22 +410,53 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   /* ---------- referee side ---------- */
   route('GET', '/api/my/games', 'referee', async ({ user }) => ({ games: gamesView(user.league_id, { onlyUserId: user.id }) }));
 
-  route('POST', '/api/slots/:id/respond', 'referee', async ({ params, body, user }) => {
-    const slot = slotForLeague(id(params.id), user.league_id);
-    if (slot.user_id !== user.id) throw new HttpError(404, 'That slot was not found.');
-    if (!['accept', 'decline'].includes(body.answer)) throw new HttpError(400, 'Answer must be accept or decline.');
+  // Accepting or declining an offer. Used by the signed-in Home page and by the link in the offer email.
+  function answerOffer(slot, person, answer) {
+    if (slot.user_id !== person.id) throw new HttpError(404, 'That slot was not found.');
+    if (!['accept', 'decline'].includes(answer)) throw new HttpError(400, 'Answer must be accept or decline.');
     if (slot.status !== 'offered') {
       throw new HttpError(409, slot.status === 'confirmed' ? 'You already accepted this game. Ask your assignor to remove you.' : 'That offer is no longer open.');
     }
-    if (body.answer === 'accept') {
+    if (answer === 'accept') {
       const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
-      const reason = whyBlocked(user.id, game);
+      const reason = whyBlocked(person.id, game);
       if (reason) throw new HttpError(409, `You cannot accept this game: ${reason}. Update your availability first.`);
-      changeSlot(slot, user.id, user.id, 'confirmed');
+      changeSlot(slot, person.id, person.id, 'confirmed');
       return { slot: { id: slot.id, status: 'confirmed' } };
     }
-    changeSlot(slot, user.id, null, 'open');
+    changeSlot(slot, person.id, null, 'open');
     return { slot: { id: slot.id, status: 'open' } };
+  }
+
+  route('POST', '/api/slots/:id/respond', 'referee', async ({ params, body, user }) => answerOffer(slotForLeague(id(params.id), user.league_id), user, body.answer));
+
+  /* ---------- answering an offer from the email link (no sign-in) ---------- */
+  // The link is the proof of who is answering, so it works for one offer only: it dies when the offer is answered,
+  // withdrawn or moved, or after 7 days. Opening the link only shows the game; answering needs a button press (a POST),
+  // so mail scanners that open links cannot answer by accident.
+  const offerByLink = (token) => {
+    const link = db.prepare(`SELECT l.slot_id, l.user_id FROM offer_links l JOIN users u ON u.id = l.user_id
+      WHERE l.token_hash = ? AND l.expires_at > ? AND u.active = 1`).get(auth.fingerprint(token), now());
+    if (!link) throw new HttpError(404, 'This link is no longer valid. The offer may have been answered, withdrawn or expired.');
+    const person = db.prepare(`SELECT u.id, u.name, u.league_id, l.name AS league_name FROM users u JOIN leagues l ON l.id = u.league_id WHERE u.id = ?`).get(link.user_id);
+    const slot = slotForLeague(link.slot_id, person.league_id);
+    if (slot.user_id !== person.id || slot.status !== 'offered') throw new HttpError(404, 'This link is no longer valid. The offer may have been answered, withdrawn or expired.');
+    return { person, slot };
+  };
+
+  route('GET', '/api/offer-links/:token', 'none', async ({ params, ip }) => {
+    if (inviteLimiter.hit(ip, now())) throw new HttpError(429, 'Too many tries. Wait a few minutes.');
+    const { person, slot } = offerByLink(params.token);
+    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
+    return { offer: { name: person.name, league: person.league_name, role: slot.role, fee: slot.fee, game: {
+      date: game.date, start: game.start_min, home: game.home, away: game.away, level: game.level, venue: game.venue, field: game.field },
+      conflict: whyBlocked(person.id, game) } };
+  });
+
+  route('POST', '/api/offer-links/:token', 'none', async ({ params, body, ip }) => {
+    if (inviteLimiter.hit(ip, now())) throw new HttpError(429, 'Too many tries. Wait a few minutes.');
+    const { person, slot } = offerByLink(params.token);
+    return answerOffer(slot, person, body.answer);
   });
 
   // Anyone who just changed a slot can put it back, for a minute.

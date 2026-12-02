@@ -92,6 +92,15 @@ const MIGRATIONS = [
      expires_at INTEGER NOT NULL,
      created_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
+  // 5: the Accept / Decline link in an offer email. One per offer; only a fingerprint of it is stored.
+  `CREATE TABLE offer_links (
+     id INTEGER PRIMARY KEY,
+     slot_id INTEGER NOT NULL REFERENCES slots(id) ON DELETE CASCADE,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     token_hash TEXT NOT NULL UNIQUE,
+     expires_at INTEGER NOT NULL
+   );
+   CREATE INDEX offer_links_by_slot ON offer_links (slot_id);`,
 ];
 
 function open(file) {

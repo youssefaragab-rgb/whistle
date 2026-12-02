@@ -511,6 +511,7 @@ test('offers are emailed to the referee, and a broken email service never blocks
   assert.match(email.subject, /Game offer: Surf vs Legacy/);
   assert.match(email.text, /Pay: \$85/);
   assert.match(email.text, /http:\/\/test\/home/);
+  assert.match(email.text, /http:\/\/test\/offer\/[A-Za-z0-9_-]+/, 'the email has an Accept / Decline link');
 
   const realLog = console.error;
   console.error = () => {};
@@ -669,5 +670,80 @@ test('the forgot and reset pages are reachable when signed out', async () => {
   assert.equal((await anon.call('GET', '/forgot')).status, 200);
   assert.equal((await anon.call('GET', '/reset/abc_DEF-123')).status, 200);
   assert.equal((await anon.call('GET', '/reset/has%20space')).status, 404);
+  await w.close();
+});
+
+/* ---------- Accept / Decline from the email link ---------- */
+const offerToken = (message) => message.text.match(/\/offer\/([A-Za-z0-9_-]+)/)[1];
+
+test('a referee can accept an offer from the email link, once, without signing in', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await tick();
+  const token = offerToken(w.sent.find((m) => m.to === 'alex@example.com'));
+  const anon = api(browser(w.base));
+
+  assert.equal((await browser(w.base).call('GET', `/offer/${token}`)).status, 200, 'the page opens when signed out');
+  const shown = await anon.get(`/api/offer-links/${token}`);
+  assert.equal(shown.status, 200);
+  assert.deepEqual([shown.data.offer.game.home, shown.data.offer.role, shown.data.offer.fee, shown.data.offer.conflict], ['Surf', 'CR', 85, '']);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].status, 'offered', 'just opening the link answers nothing');
+
+  assert.equal((await anon.post(`/api/offer-links/${token}`, { answer: 'maybe' })).status, 400);
+  assert.equal((await anon.post(`/api/offer-links/${token}`, { answer: 'accept' })).data.slot.status, 'confirmed');
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].status, 'confirmed');
+  assert.equal((await anon.post(`/api/offer-links/${token}`, { answer: 'decline' })).status, 404, 'the link works once');
+  assert.equal((await anon.get(`/api/offer-links/${token}`)).status, 404);
+  await w.close();
+});
+
+test('declining from the email link frees the slot; a withdrawn, moved or expired offer link stops working', async () => {
+  const w = await world();
+  const anon = api(browser(w.base));
+  const send = async (n, who, address) => {
+    await w.boss.post(`/api/slots/${w.slot(n).id}/offer`, { userId: who });
+    await tick();
+    return offerToken(w.sent.filter((m) => m.to === address).at(-1));
+  };
+  const declined = await send(0, w.people.alex, 'alex@example.com');
+  assert.equal((await anon.post(`/api/offer-links/${declined}`, { answer: 'decline' })).data.slot.status, 'open');
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].ref, null);
+
+  const withdrawn = await send(1, w.people.dana, 'dana@example.com');
+  await w.boss.post(`/api/slots/${w.slot(1).id}/clear`);
+  assert.equal((await anon.get(`/api/offer-links/${withdrawn}`)).status, 404, 'withdrawing the offer kills the link');
+
+  const first = await send(0, w.people.alex, 'alex@example.com');
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.dana });
+  assert.equal((await anon.get(`/api/offer-links/${first}`)).status, 404, 'moving the offer to someone else kills the old link');
+
+  const late = await send(2, w.people.alex, 'alex@example.com');
+  w.clock.t += 8 * 86400000;
+  assert.equal((await anon.get(`/api/offer-links/${late}`)).status, 404, 'links expire after 7 days');
+  assert.equal((await anon.get('/api/offer-links/not-a-token')).status, 404);
+  await w.close();
+});
+
+test('an email link cannot accept a clashing game, and stops working for a deactivated referee', async () => {
+  const w = await world();
+  const anon = api(browser(w.base));
+  const alex = await w.login('alex@example.com');
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await tick();
+  const token = offerToken(w.sent.find((m) => m.to === 'alex@example.com'));
+  await alex.put('/api/availability/2026-12-05', { status: 'out' });
+  const shown = await anon.get(`/api/offer-links/${token}`);
+  assert.ok(shown.data.offer.conflict, 'the page warns about the clash');
+  assert.equal((await anon.post(`/api/offer-links/${token}`, { answer: 'accept' })).status, 409);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].status, 'offered', 'nothing changed');
+
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  assert.equal((await boss2.get('/api/games')).data.games.length, 0, 'the other league sees nothing of it');
+  assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM offer_links').get().n, 1, 'one link, for one offer');
+
+  w.db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(w.people.alex);
+  assert.equal((await anon.get(`/api/offer-links/${token}`)).status, 404);
   await w.close();
 });

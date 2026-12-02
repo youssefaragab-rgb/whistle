@@ -69,14 +69,15 @@ function resetEmail({ name, link }) {
 
 const clock = (m) => `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`;
 
-function offerEmail({ name, assignorName, leagueName, game, role, fee, link }) {
+function offerEmail({ name, assignorName, leagueName, game, role, fee, link, answerLink }) {
   const day = new Date(`${game.date}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
   return {
     subject: `Game offer: ${oneLine(game.home)} vs ${oneLine(game.away)}, ${day}`,
     text: `Hi ${oneLine(name)},\n\n${oneLine(assignorName)} (${oneLine(leagueName)}) offered you a game:\n\n`
       + `${oneLine(game.home)} vs ${oneLine(game.away)}\n${day} at ${clock(game.start_min)}\n`
       + `${oneLine([game.venue, game.field].filter(Boolean).join(', '))}\nRole: ${role}   Pay: $${fee}\n\n`
-      + `Sign in to accept or decline:\n${link}\n`,
+      + `Accept or decline here (no sign-in needed, the link works for 7 days):\n${answerLink}\n\n`
+      + `Or sign in to Whistle:\n${link}\n`,
   };
 }
 

@@ -31,6 +31,8 @@
 
 - Referees page (Phase 2, step 1): the assignor can edit a referee's name, level and phone, deactivate or reactivate them (blocked while they hold offered or confirmed games), and send a password reset link. Anyone can use "Forgot your password?" on the sign-in page. Reset links work once, for an hour.
 
+- Offer emails have an Accept / Decline link (Phase 2, step 2). It opens a page that needs no sign-in and shows the game; a button press answers. The link works for one offer, once, for 7 days, and stops working if the offer is answered, withdrawn or moved to someone else.
+
 **Email setup (what is still needed from the owner)**
 
 1. A Resend account (or another provider; the driver is one small file) and an API key
