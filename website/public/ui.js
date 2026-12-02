@@ -4,7 +4,7 @@ let SUMMARY = {}; // numbers shown on sidebar badges
 
 const NAV = {
   assignor: [
-    { items: [['Dashboard', 'home'], ['Games', 'cal', '/'], ['Assign', 'whistle', '/?show=open', 'openSlots']] },
+    { items: [['Dashboard', 'home'], ['Games', 'cal', '/', 'openSlots']] },
     { label: 'People', items: [['Referees', 'users', '/referees'], ['Clubs & Leagues', 'trophy'], ['Messages', 'chat']] },
     { label: 'Money', items: [['Pay', 'dollar'], ['Reports', 'chart']] },
     { items: [['Files', 'file', '/files'], ['Settings', 'gear', '/settings']] },
