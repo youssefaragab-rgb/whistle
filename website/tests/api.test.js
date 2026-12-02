@@ -934,3 +934,149 @@ test('Files: every league gets the referee rating guide, assignors can read and 
   assert.equal((await browser(w.base).call('GET', '/files')).headers.get('location'), '/login', 'the page needs sign-in');
   await w.close();
 });
+
+/* ---------- emails about unassigning and changed games ---------- */
+const mailTo = (w, address) => w.sent.filter((m) => m.to === address);
+
+test('a referee is emailed when they are taken off a game, and only them', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await w.boss.post(`/api/slots/${w.slot(1).id}/offer`, { userId: w.people.dana });
+  await tick();
+  w.sent.length = 0;
+
+  await w.boss.post(`/api/slots/${w.slot(0).id}/clear`);
+  await tick();
+  assert.equal(w.sent.length, 1);
+  const note = w.sent[0];
+  assert.equal(note.to, 'alex@example.com');
+  assert.match(note.subject, /taken off a game: Surf vs Legacy/);
+  assert.match(note.text, /withdrew the offer/, 'an offer that was not accepted yet is described as withdrawn');
+  assert.match(note.text, /Saturday, December 5 at 4:30 PM/);
+  assert.match(note.text, /Cal Expo, Field 3/);
+
+  // a confirmed referee is "taken off"
+  const dana = await w.login('dana@example.com');
+  await dana.post(`/api/slots/${w.slot(1).id}/respond`, { answer: 'accept' });
+  w.sent.length = 0;
+  await w.boss.post(`/api/slots/${w.slot(1).id}/clear`);
+  await tick();
+  assert.match(w.sent[0].text, /took you off/);
+
+  // clearing an empty slot, or a referee declining by themselves, sends nothing
+  w.sent.length = 0;
+  await w.boss.post(`/api/slots/${w.slot(2).id}/clear`);
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  const alex = await w.login('alex@example.com');
+  await tick();
+  w.sent.length = 0;
+  await alex.post(`/api/slots/${w.slot(0).id}/respond`, { answer: 'decline' });
+  await tick();
+  assert.equal(w.sent.length, 0, 'no email when the referee did it themselves');
+  await w.close();
+});
+
+test('batch unassign emails each referee once per game, after the change is saved', async () => {
+  const w = await world();
+  const later = await second(w);
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await w.boss.post(`/api/slots/${later.slots[0].id}/offer`, { userId: w.people.alex });
+  await tick();
+  w.sent.length = 0;
+  const done = await w.boss.post('/api/slots/clear-many', { slotIds: [w.slot(0).id, later.slots[0].id, w.slot(2).id] });
+  assert.equal(done.data.cleared, 2);
+  await tick();
+  assert.equal(mailTo(w, 'alex@example.com').length, 2, 'one email for each game');
+  assert.equal(w.sent.length, 2, 'nothing for the empty slot');
+
+  // a batch that fails (a slot from another league) changes nothing and sends nothing
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  const theirs = (await boss2.post('/api/games', GAME)).data.game;
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await tick();
+  w.sent.length = 0;
+  assert.equal((await w.boss.post('/api/slots/clear-many', { slotIds: [w.slot(0).id, theirs.slots[0].id] })).status, 404);
+  await tick();
+  assert.equal(w.sent.length, 0);
+  await w.close();
+});
+
+test('referees on a game are emailed when its teams, date, time or place change, but not for small edits', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await w.boss.post(`/api/slots/${w.slot(1).id}/offer`, { userId: w.people.dana });
+  const dana = await w.login('dana@example.com');
+  await dana.post(`/api/slots/${w.slot(1).id}/respond`, { answer: 'accept' });
+  await tick();
+  w.sent.length = 0;
+
+  await w.boss.put(`/api/games/${w.game.id}`, { ...GAME, level: 'U17', miles: 30 });
+  await tick();
+  assert.equal(w.sent.length, 0, 'changing only the level or miles sends nothing');
+
+  const edited = await w.boss.put(`/api/games/${w.game.id}`, { ...GAME, start: 1080, venue: 'River Park', field: '' });
+  assert.equal(edited.status, 200);
+  await tick();
+  assert.deepEqual(w.sent.map((m) => m.to).sort(), ['alex@example.com', 'dana@example.com'], 'both referees on the game, nobody else');
+  const toAlex = mailTo(w, 'alex@example.com')[0];
+  assert.match(toAlex.subject, /Game changed: Surf vs Legacy/);
+  assert.match(toAlex.text, /Before:[\s\S]*4:30 PM[\s\S]*Cal Expo, Field 3/);
+  assert.match(toAlex.text, /Now:[\s\S]*6:00 PM[\s\S]*River Park\n/);
+  assert.match(toAlex.text, /Check the new details before you accept/, 'an offered referee is told to re-check');
+  assert.match(mailTo(w, 'dana@example.com')[0].text, /are confirmed for[\s\S]*contact your assignor/, 'a confirmed referee is told who to contact');
+  assert.match(toAlex.text, /http:\/\/test\/home/);
+
+  w.sent.length = 0;
+  await w.boss.put(`/api/games/${w.game.id}`, { ...GAME, start: 1080, venue: 'River Park', field: '' });
+  await tick();
+  assert.equal(w.sent.length, 0, 'saving with no real change sends nothing');
+  await w.close();
+});
+
+test('replacing a referee tells the one who was replaced; undoing an unassign tells them they are back', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await tick();
+  w.sent.length = 0;
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.dana });
+  await tick();
+  assert.deepEqual(w.sent.map((m) => m.to).sort(), ['alex@example.com', 'dana@example.com'], 'one email to each');
+  assert.match(mailTo(w, 'alex@example.com')[0].subject, /taken off a game/);
+  assert.match(mailTo(w, 'dana@example.com')[0].subject, /Game offer/);
+
+  w.sent.length = 0;
+  await w.boss.post(`/api/slots/${w.slot(0).id}/clear`);
+  await tick();
+  assert.match(mailTo(w, 'dana@example.com')[0].subject, /taken off a game/);
+  await w.boss.post(`/api/slots/${w.slot(0).id}/undo`);
+  await tick();
+  const back = mailTo(w, 'dana@example.com').at(-1);
+  assert.match(back.subject, /Correction: you are still on Surf vs Legacy/);
+  assert.match(back.text, /Ignore the earlier message/);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].ref.name, 'Dana L', 'and they really are back on it');
+  await w.close();
+});
+
+test('a broken email service never stops unassigning or editing a game', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await w.boss.post(`/api/slots/${w.slot(1).id}/offer`, { userId: w.people.dana });
+  await tick();
+  const realLog = console.error;
+  console.error = () => {};
+  const originalPush = w.sent.push;
+  w.sent.push = () => { throw new Error('email service down'); };
+  const edit = await w.boss.put(`/api/games/${w.game.id}`, { ...GAME, start: 1000 });
+  const clear = await w.boss.post(`/api/slots/${w.slot(0).id}/clear`);
+  const many = await w.boss.post('/api/slots/clear-many', { slotIds: [w.slot(1).id] });
+  await tick();
+  w.sent.push = originalPush;
+  console.error = realLog;
+  assert.equal(edit.status, 200);
+  assert.equal(clear.status, 200);
+  assert.equal(many.data.cleared, 1);
+  assert.ok((await w.boss.get('/api/games')).data.games[0].slots.every((s) => s.status === 'open'));
+  await w.close();
+});

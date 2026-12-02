@@ -81,4 +81,36 @@ function offerEmail({ name, assignorName, leagueName, game, role, fee, link, ans
   };
 }
 
-module.exports = { createMailer, inviteEmail, offerEmail, resetEmail };
+const dayLong = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
+// A game as three short lines: who plays, when, and where.
+const gameLines = (game) => `${oneLine(game.home)} vs ${oneLine(game.away)}\n${dayLong(game.date)} at ${clock(game.start_min)}\n${oneLine([game.venue, game.field].filter(Boolean).join(', '))}`;
+
+// Sent when the assignor takes a referee off a game.
+function unassignedEmail({ name, assignorName, leagueName, game, role, status }) {
+  return {
+    subject: `You were taken off a game: ${oneLine(game.home)} vs ${oneLine(game.away)}, ${dayLong(game.date)}`,
+    text: `Hi ${oneLine(name)},\n\n${oneLine(assignorName)} (${oneLine(leagueName)}) ${status === 'offered' ? 'withdrew the offer for' : 'took you off'} this game (${role}):\n\n`
+      + `${gameLines(game)}\n\nYou do not need to do anything. If you think this is a mistake, contact your assignor.\n`,
+  };
+}
+
+// Sent when the assignor changes the teams, date, time or place of a game a referee holds.
+function gameChangedEmail({ name, assignorName, leagueName, before, after, role, status, link }) {
+  return {
+    subject: `Game changed: ${oneLine(after.home)} vs ${oneLine(after.away)}, ${dayLong(after.date)}`,
+    text: `Hi ${oneLine(name)},\n\n${oneLine(assignorName)} (${oneLine(leagueName)}) changed a game you ${status === 'offered' ? 'were offered' : 'are confirmed for'} (${role}).\n\n`
+      + `Before:\n${gameLines(before)}\n\nNow:\n${gameLines(after)}\n\n`
+      + `${status === 'offered' ? 'Check the new details before you accept.' : 'If the change does not work for you, contact your assignor.'}\nSign in to Whistle:\n${link}\n`,
+  };
+}
+
+// Sent when an assignor undoes taking a referee off a game, so the earlier email is cleared up.
+function stillAssignedEmail({ name, assignorName, leagueName, game, role, link }) {
+  return {
+    subject: `Correction: you are still on ${oneLine(game.home)} vs ${oneLine(game.away)}, ${dayLong(game.date)}`,
+    text: `Hi ${oneLine(name)},\n\n${oneLine(assignorName)} (${oneLine(leagueName)}) put you back on this game (${role}). Ignore the earlier message that said you were taken off:\n\n`
+      + `${gameLines(game)}\n\nSign in to Whistle:\n${link}\n`,
+  };
+}
+
+module.exports = { createMailer, inviteEmail, offerEmail, resetEmail, unassignedEmail, gameChangedEmail, stillAssignedEmail };

@@ -36,9 +36,10 @@
 - Assigning screens: every game has an Edit button (change teams, date, time, venue, field, level, miles; delete a game once no referee is on it). Clicking a referee's name opens their details (email, phone, address) and every upcoming game, with a button to unassign them from that game and checkboxes to unassign several at once.
 - Files tab (assignor): saved documents for the league. It starts with the referee rating guide (100 to 400), which the assignor can edit or download. The ratings are a guide only; Whistle does not use them yet.
 
+- Referees are emailed when they are taken off a game (one at a time, in a batch, or replaced by someone else), when a game they hold changes teams, date, time or place, and when an assignor undoes an unassign (a correction email). Changing only the level or miles sends nothing. A failed email never blocks the change.
+
 **Not built yet, noticed while doing the above**
 
-- A referee is not emailed when they are unassigned, or when a game they hold is edited (new time or place). They only see the change when they sign in.
 - Assign ranking (the 100 to 400 rating system used to suggest referees) is described in the Files guide but not built. Referees have no rating field yet.
 
 **Email setup (what is still needed from the owner)**

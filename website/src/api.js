@@ -5,7 +5,7 @@ const rules = require('./rules');
 const schedule = require('./schedule');
 const { HttpError, sendJson, readJson } = require('./http');
 const { transaction } = require('./db');
-const { inviteEmail, offerEmail, resetEmail } = require('./mail');
+const { inviteEmail, offerEmail, resetEmail, unassignedEmail, gameChangedEmail, stillAssignedEmail } = require('./mail');
 
 const INVITE_DAYS = 7;
 const OFFER_LINK_DAYS = 7;
@@ -83,6 +83,20 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     const fee = status === 'open' ? null : (slot.fee ?? settingsFor(slot.league_id).fees[slot.role]);
     db.prepare(`UPDATE slots SET user_id = ?, status = ?, fee = ?, undo_user_id = ?, undo_status = ?, undo_fee = ?, undo_by = ?, undo_until = ? WHERE id = ?`)
       .run(userId, status, fee, slot.user_id, slot.status, slot.fee, actorId, now() + UNDO_SECONDS * 1000, slot.id);
+  }
+
+  // Emails to referees about changes the assignor makes. They are sent after the change is saved, and a failed email
+  // never undoes or blocks the change (the referee will still see it when they sign in).
+  const sendUpdate = (to, message) => Promise.resolve().then(() => mail.send({ to, ...message }))
+    .catch((error) => console.error(`[mail] could not send an update email: ${error.message}`));
+  const personById = (userId) => db.prepare('SELECT name, email FROM users WHERE id = ? AND active = 1').get(userId);
+  // `slot` is the slot as it was BEFORE it was cleared.
+  function tellUnassigned(slot, actor) {
+    if (!slot.user_id || slot.status === 'open') return;
+    const person = personById(slot.user_id);
+    if (!person) return;
+    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
+    sendUpdate(person.email, unassignedEmail({ name: person.name, assignorName: actor.name, leagueName: actor.league_name, game, role: slot.role, status: slot.status }));
   }
 
   // Builds the games a person is allowed to see, with each slot's referee and any clash.
@@ -385,6 +399,16 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     const game = gameFields(body);
     db.prepare('UPDATE games SET date = ?, start_min = ?, home = ?, away = ?, level = ?, venue = ?, field = ?, miles = ? WHERE id = ?')
       .run(game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, existing.id);
+    // Referees on the game are told when the teams, date, time or place changed. Changing only the level or miles is not worth an email.
+    const after = { ...existing, date: game.date, start_min: game.start, home: game.home, away: game.away, venue: game.venue, field: game.field };
+    if (['date', 'start_min', 'home', 'away', 'venue', 'field'].some((key) => existing[key] !== after[key])) {
+      const holders = db.prepare(`SELECT s.role, s.status, u.name, u.email FROM slots s JOIN users u ON u.id = s.user_id
+        WHERE s.game_id = ? AND s.status <> 'open' AND u.active = 1`).all(existing.id);
+      for (const holder of holders) {
+        sendUpdate(holder.email, gameChangedEmail({ name: holder.name, assignorName: user.name, leagueName: user.league_name, before: existing, after,
+          role: holder.role, status: holder.status, link: `${config.baseUrl}/home` }));
+      }
+    }
     return { game: gamesView(user.league_id).find((g) => g.id === existing.id) };
   });
 
@@ -451,17 +475,18 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     const ids = body.slotIds;
     if (!Array.isArray(ids) || !ids.length || ids.length > 200) throw new HttpError(400, 'Choose between 1 and 200 games.');
     const unique = [...new Set(ids.map((value) => whole(value, 'Slot', { min: 1, max: 1e12 })))];
-    const cleared = transaction(db, () => {
-      let count = 0;
+    const taken = transaction(db, () => {
+      const list = [];
       for (const slotId of unique) {
         const slot = slotForLeague(slotId, user.league_id);
         if (slot.status === 'open') continue;
         changeSlot(slot, user.id, null, 'open');
-        count += 1;
+        list.push(slot);
       }
-      return count;
+      return list;
     });
-    return { cleared };
+    taken.forEach((slot) => tellUnassigned(slot, user)); // one email per game, after everything is saved
+    return { cleared: taken.length };
   });
 
   route('GET', '/api/slots/:id/candidates', 'assignor', async ({ params, user }) => {
@@ -489,6 +514,7 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     const reason = whyBlocked(target.id, game);
     if (reason) throw new HttpError(409, `${target.name} cannot take this game: ${reason}.`);
     changeSlot(slot, user.id, target.id, 'offered');
+    if (slot.user_id && slot.user_id !== target.id) tellUnassigned(slot, user); // replacing someone: the previous referee is told
     // Tell the referee by email. A failed email never stops the offer, and the offer is also waiting on their Home page.
     const fee = db.prepare('SELECT fee FROM slots WHERE id = ?').get(slot.id).fee;
     const answerToken = auth.newToken();
@@ -503,6 +529,7 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   route('POST', '/api/slots/:id/clear', 'assignor', async ({ params, user }) => {
     const slot = slotForLeague(id(params.id), user.league_id);
     changeSlot(slot, user.id, null, 'open');
+    tellUnassigned(slot, user);
     return { slot: { id: slot.id, status: 'open', ref: null } };
   });
 
@@ -564,6 +591,12 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     if (slot.undo_by !== user.id || !slot.undo_until || slot.undo_until < now()) throw new HttpError(409, 'It is too late to undo that.');
     db.prepare(`UPDATE slots SET user_id = ?, status = ?, fee = ?, undo_user_id = NULL, undo_status = NULL, undo_fee = NULL, undo_by = NULL, undo_until = NULL WHERE id = ?`)
       .run(slot.undo_user_id, slot.undo_status, slot.undo_fee, slot.id);
+    // If an assignor just put a referee back on a game they had taken them off, tell the referee so the earlier email is not left standing.
+    if (user.role === 'assignor' && slot.undo_user_id && slot.undo_status !== 'open' && slot.status === 'open') {
+      const person = personById(slot.undo_user_id);
+      const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
+      if (person) sendUpdate(person.email, stillAssignedEmail({ name: person.name, assignorName: user.name, leagueName: user.league_name, game, role: slot.role, link: `${config.baseUrl}/home` }));
+    }
     return { slot: { id: slot.id, status: slot.undo_status } };
   });
 
