@@ -276,12 +276,12 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
 
   /* ---------- referees (assignor) ---------- */
   const refereeInLeague = (refId, leagueId) => {
-    const person = db.prepare(`SELECT id, name, email, level, phone, active FROM users WHERE id = ? AND league_id = ? AND role = 'referee'`).get(id(refId), leagueId);
+    const person = db.prepare(`SELECT id, name, email, level, phone, address, active FROM users WHERE id = ? AND league_id = ? AND role = 'referee'`).get(id(refId), leagueId);
     if (!person) throw new HttpError(404, 'That referee was not found.');
     return person;
   };
   const refereeView = (person) => ({
-    id: person.id, name: person.name, email: person.email, level: person.level, phone: person.phone, active: Boolean(person.active),
+    id: person.id, name: person.name, email: person.email, level: person.level, phone: person.phone, address: person.address, active: Boolean(person.active),
     holds: db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status <> 'open'`).get(person.id).n,
   });
 
@@ -291,7 +291,8 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     const level = text(body.level, 'Level', { max: 40, optional: true });
     const phone = text(body.phone, 'Phone', { max: 30, optional: true });
     if (!/^[0-9+().\-\s]*$/.test(phone)) throw new HttpError(400, 'A phone number can only have digits, spaces and + ( ) - .');
-    db.prepare('UPDATE users SET name = ?, level = ?, phone = ? WHERE id = ?').run(name, level, phone, person.id);
+    const address = text(body.address, 'Address', { max: 200, optional: true });
+    db.prepare('UPDATE users SET name = ?, level = ?, phone = ?, address = ? WHERE id = ?').run(name, level, phone, address, person.id);
     return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
   });
 
@@ -325,7 +326,7 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   });
 
   route('GET', '/api/referees', 'assignor', async ({ user }) => ({
-    referees: db.prepare(`SELECT id, name, email, level, phone, active FROM users WHERE league_id = ? AND role = 'referee' ORDER BY active DESC, name`).all(user.league_id)
+    referees: db.prepare(`SELECT id, name, email, level, phone, address, active FROM users WHERE league_id = ? AND role = 'referee' ORDER BY active DESC, name`).all(user.league_id)
       .map(refereeView),
     invites: db.prepare(`SELECT id, name, email, role, expires_at AS expiresAt FROM invites
       WHERE league_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id DESC`).all(user.league_id, now()),
@@ -348,22 +349,52 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   /* ---------- games (assignor) ---------- */
   route('GET', '/api/games', 'assignor', async ({ user }) => ({ games: gamesView(user.league_id) }));
 
-  route('POST', '/api/games', 'assignor', async ({ body, user }) => {
+  // Checks the details of a game sent by the assignor (used when adding and when editing).
+  function gameFields(body) {
     if (!rules.isDate(body.date)) throw new HttpError(400, 'Date is not valid.');
-    const game = {
+    return {
+      date: body.date,
       home: text(body.home, 'Home team', { max: 60 }), away: text(body.away, 'Away team', { max: 60 }),
       level: text(body.level, 'Age group and level', { max: 40, optional: true }), venue: text(body.venue, 'Venue', { max: 60 }),
       field: text(body.field, 'Field', { max: 20, optional: true }), start: whole(body.start, 'Start time', { min: 0, max: 1439 }),
-      miles: body.miles === undefined || body.miles === null ? null : whole(body.miles, 'Miles', { min: 0, max: 1000 }),
+      miles: body.miles === undefined || body.miles === null || body.miles === '' ? null : whole(body.miles, 'Miles', { min: 0, max: 1000 }),
     };
+  }
+  const gameInLeague = (gameId, leagueId) => {
+    const game = db.prepare('SELECT * FROM games WHERE id = ? AND league_id = ?').get(id(gameId), leagueId);
+    if (!game) throw new HttpError(404, 'That game was not found.');
+    return game;
+  };
+
+  route('POST', '/api/games', 'assignor', async ({ body, user }) => {
+    const game = gameFields(body);
     const gameId = transaction(db, () => {
       const result = db.prepare(`INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(user.league_id, body.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles);
+        .run(user.league_id, game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles);
       const gameRow = Number(result.lastInsertRowid);
       for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(gameRow, role);
       return gameRow;
     });
     return { status: 201, data: { game: gamesView(user.league_id).find((g) => g.id === gameId) } };
+  });
+
+  // Editing a game keeps its referees. If the new date or time clashes with someone's other games or availability,
+  // the Games page shows that as a conflict, the same as any other.
+  route('PUT', '/api/games/:id', 'assignor', async ({ params, body, user }) => {
+    const existing = gameInLeague(params.id, user.league_id);
+    const game = gameFields(body);
+    db.prepare('UPDATE games SET date = ?, start_min = ?, home = ?, away = ?, level = ?, venue = ?, field = ?, miles = ? WHERE id = ?')
+      .run(game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, existing.id);
+    return { game: gamesView(user.league_id).find((g) => g.id === existing.id) };
+  });
+
+  // A game can only be deleted once no referee is offered or confirmed on it, so nobody is dropped silently.
+  route('DELETE', '/api/games/:id', 'assignor', async ({ params, user }) => {
+    const game = gameInLeague(params.id, user.league_id);
+    const held = db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE game_id = ? AND status <> 'open'`).get(game.id).n;
+    if (held) throw new HttpError(409, `${held} referee${held === 1 ? ' is' : 's are'} still offered or confirmed on this game. Unassign them first.`);
+    db.prepare('DELETE FROM games WHERE id = ?').run(game.id);
+    return { ok: true };
   });
 
   /* ---------- schedule import (assignor) ---------- */
@@ -403,6 +434,34 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
       }
     });
     return { status: 201, data: { imported: fresh.length, summary: importSummary(rows) } };
+  });
+
+  // Everything about one referee for the assignor: contact details and every game from today on.
+  const todayText = () => { const d = new Date(now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  route('GET', '/api/referees/:id', 'assignor', async ({ params, user }) => {
+    const person = refereeInLeague(params.id, user.league_id);
+    const assignments = db.prepare(`SELECT s.id AS slotId, s.role, s.status, s.fee, g.id AS gameId, g.date, g.start_min AS start, g.home, g.away, g.level, g.venue, g.field
+      FROM slots s JOIN games g ON g.id = s.game_id WHERE s.user_id = ? AND s.status <> 'open' AND g.league_id = ? AND g.date >= ?
+      ORDER BY g.date, g.start_min, g.id`).all(person.id, user.league_id, todayText());
+    return { referee: refereeView(person), assignments };
+  });
+
+  // Takes several referees off several slots at once (the batch unassign). Slots from another league are refused, not skipped.
+  route('POST', '/api/slots/clear-many', 'assignor', async ({ body, user }) => {
+    const ids = body.slotIds;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 200) throw new HttpError(400, 'Choose between 1 and 200 games.');
+    const unique = [...new Set(ids.map((value) => whole(value, 'Slot', { min: 1, max: 1e12 })))];
+    const cleared = transaction(db, () => {
+      let count = 0;
+      for (const slotId of unique) {
+        const slot = slotForLeague(slotId, user.league_id);
+        if (slot.status === 'open') continue;
+        changeSlot(slot, user.id, null, 'open');
+        count += 1;
+      }
+      return count;
+    });
+    return { cleared };
   });
 
   route('GET', '/api/slots/:id/candidates', 'assignor', async ({ params, user }) => {
@@ -530,6 +589,24 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     if (!rules.isDate(params.date)) throw new HttpError(400, 'Date is not valid.');
     db.prepare('DELETE FROM availability WHERE user_id = ? AND date = ?').run(user.id, params.date);
     return { ok: true };
+  });
+
+  /* ---------- files (assignor) ---------- */
+  // Saved documents, kept per league. An assignor sees and edits only their own league's copies.
+  const fileInLeague = (slug, leagueId) => {
+    const file = db.prepare('SELECT slug, title, body, updated_at AS updatedAt FROM files WHERE slug = ? AND league_id = ?').get(String(slug), leagueId);
+    if (!file) throw new HttpError(404, 'That file was not found.');
+    return file;
+  };
+  route('GET', '/api/files', 'assignor', async ({ user }) => ({
+    files: db.prepare('SELECT slug, title, updated_at AS updatedAt FROM files WHERE league_id = ? ORDER BY title').all(user.league_id),
+  }));
+  route('GET', '/api/files/:slug', 'assignor', async ({ params, user }) => ({ file: fileInLeague(params.slug, user.league_id) }));
+  route('PUT', '/api/files/:slug', 'assignor', async ({ params, body, user }) => {
+    const file = fileInLeague(params.slug, user.league_id);
+    const content = text(body.body, 'The file', { max: 30000 });
+    db.prepare('UPDATE files SET body = ?, updated_at = ? WHERE slug = ? AND league_id = ?').run(content, now(), file.slug, user.league_id);
+    return { file: fileInLeague(file.slug, user.league_id) };
   });
 
   /* ---------- dispatch ---------- */

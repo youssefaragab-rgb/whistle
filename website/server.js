@@ -6,6 +6,7 @@ const { createMailer } = require('./src/mail');
 const { createApp } = require('./src/app');
 
 const db = open(path.join(config.dataDir, 'whistle.db'));
+require('./src/files').ensureDefaultFiles(db); // leagues that existed before the Files page get the starter files
 function chooseMailer() {
   try {
     return createMailer({ driver: config.mailDriver, dataDir: config.dataDir, apiKey: config.resendApiKey, from: config.mailFrom, replyTo: config.mailReplyTo });

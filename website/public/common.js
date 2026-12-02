@@ -19,6 +19,7 @@ const ICONS = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   mail: 'M3 6h18v12H3zM3 7l9 7 9-7',
   copy: 'M9 9h11v11H9zM5 15V5h10',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 

@@ -101,6 +101,17 @@ const MIGRATIONS = [
      expires_at INTEGER NOT NULL
    );
    CREATE INDEX offer_links_by_slot ON offer_links (slot_id);`,
+  // 6: a referee's address, and each league's saved files (documents such as the referee rating guide)
+  `ALTER TABLE users ADD COLUMN address TEXT NOT NULL DEFAULT '';
+   CREATE TABLE files (
+     id INTEGER PRIMARY KEY,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     slug TEXT NOT NULL,
+     title TEXT NOT NULL,
+     body TEXT NOT NULL,
+     updated_at INTEGER NOT NULL,
+     UNIQUE (league_id, slug)
+   );`,
 ];
 
 function open(file) {

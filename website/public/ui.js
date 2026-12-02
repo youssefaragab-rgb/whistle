@@ -7,7 +7,7 @@ const NAV = {
     { items: [['Dashboard', 'home'], ['Games', 'cal', '/'], ['Assign', 'whistle', '/?show=open', 'openSlots']] },
     { label: 'People', items: [['Referees', 'users', '/referees'], ['Clubs & Leagues', 'trophy'], ['Messages', 'chat']] },
     { label: 'Money', items: [['Pay', 'dollar'], ['Reports', 'chart']] },
-    { items: [['Settings', 'gear', '/settings']] },
+    { items: [['Files', 'file', '/files'], ['Settings', 'gear', '/settings']] },
   ],
   referee: [{ items: [['Home', 'home', '/home', 'offers'], ['Availability', 'cal', '/availability'], ['Pay', 'dollar', '/pay'], ['Inbox', 'chat']] }],
 };

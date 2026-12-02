@@ -33,6 +33,13 @@
 
 - Offer emails have an Accept / Decline link (Phase 2, step 2). It opens a page that needs no sign-in and shows the game; a button press answers. The link works for one offer, once, for 7 days, and stops working if the offer is answered, withdrawn or moved to someone else.
 - Schedule import (Phase 2, step 3): the Games page has an Import schedule button. The assignor picks a CSV saved from Excel or Google Sheets, sees every row marked Will add, Skipped (already there or repeated) or Problem (with the reason), and then adds the good ones. Up to 500 games at a time. Real Excel (.xlsx) files are not read directly, because that would need an extra software package.
+- Assigning screens: every game has an Edit button (change teams, date, time, venue, field, level, miles; delete a game once no referee is on it). Clicking a referee's name opens their details (email, phone, address) and every upcoming game, with a button to unassign them from that game and checkboxes to unassign several at once.
+- Files tab (assignor): saved documents for the league. It starts with the referee rating guide (100 to 400), which the assignor can edit or download. The ratings are a guide only; Whistle does not use them yet.
+
+**Not built yet, noticed while doing the above**
+
+- A referee is not emailed when they are unassigned, or when a game they hold is edited (new time or place). They only see the change when they sign in.
+- Assign ranking (the 100 to 400 rating system used to suggest referees) is described in the Files guide but not built. Referees have no rating field yet.
 
 **Email setup (what is still needed from the owner)**
 

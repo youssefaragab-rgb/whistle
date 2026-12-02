@@ -801,3 +801,136 @@ test('importing is for assignors only, rejects unusable files, and never reaches
   assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM games WHERE league_id = ?').get(w.leagueId).n, 1);
   await w.close();
 });
+
+/* ---------- editing games, referee details, batch unassign, files ---------- */
+const GAME = { home: 'Surf', away: 'Legacy', date: '2026-12-05', start: 990, venue: 'Cal Expo', field: 'Field 3', level: 'U19' };
+const second = async (w, extra = {}) => (await w.boss.post('/api/games', { ...GAME, home: 'Oak', away: 'Pine', date: '2026-12-12', start: 540, ...extra })).data.game;
+
+test('an assignor can edit a game and keep its referees; bad edits are refused; referees cannot edit', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  const edited = await w.boss.put(`/api/games/${w.game.id}`, { ...GAME, home: 'Surf FC', venue: 'River Park', field: 'Field 9', start: 600, miles: 12, date: '2026-12-06' });
+  assert.equal(edited.status, 200);
+  const g = edited.data.game;
+  assert.deepEqual([g.home, g.venue, g.field, g.start, g.miles, g.date], ['Surf FC', 'River Park', 'Field 9', 600, 12, '2026-12-06']);
+  assert.equal(g.slots[0].ref.name, 'Alex M', 'the referee stays on the game');
+  assert.equal(g.slots.length, 3);
+  assert.equal((await w.boss.put(`/api/games/${w.game.id}`, { ...GAME, date: 'soon' })).status, 400);
+  assert.equal((await w.boss.put(`/api/games/${w.game.id}`, { ...GAME, home: '' })).status, 400);
+  assert.equal((await w.boss.put(`/api/games/${w.game.id}`, { ...GAME, start: 2000 })).status, 400);
+  assert.equal((await w.boss.put('/api/games/999999', GAME)).status, 404);
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.put(`/api/games/${w.game.id}`, GAME)).status, 403);
+
+  // moving it onto a time that clashes with another of Alex's games shows up as a conflict
+  const other = await second(w, { date: '2026-12-12', start: 540 });
+  assert.equal((await w.boss.post(`/api/slots/${other.slots[0].id}/offer`, { userId: w.people.alex })).status, 200);
+  assert.equal((await w.boss.put(`/api/games/${w.game.id}`, { ...GAME, date: '2026-12-12', start: 570 })).status, 200, 'the edit is allowed');
+  const games = (await w.boss.get('/api/games')).data.games;
+  assert.ok(games.flatMap((x) => x.slots).some((s) => s.conflict), 'a clash is reported, not hidden');
+  await w.close();
+});
+
+test('a game can be deleted only when no referee is on it, and only in its own league', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  const refused = await w.boss.del(`/api/games/${w.game.id}`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error, /Unassign/);
+  await w.boss.post(`/api/slots/${w.slot(0).id}/clear`);
+
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  assert.equal((await boss2.del(`/api/games/${w.game.id}`)).status, 404, 'another league cannot delete our game');
+  assert.equal((await boss2.put(`/api/games/${w.game.id}`, GAME)).status, 404, 'or edit it');
+  assert.equal((await w.boss.del(`/api/games/${w.game.id}`)).status, 200);
+  assert.equal((await w.boss.get('/api/games')).data.games.length, 0);
+  assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM slots').get().n, 0, 'its slots go with it');
+  await w.close();
+});
+
+test('the assignor sees a referee\'s details and upcoming games, and can unassign one game or several', async () => {
+  const w = await world();
+  await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', level: 'State', phone: '916 555 0100', address: '12 Oak St, Sacramento' });
+  const later = await second(w);
+  const past = await second(w, { date: '2026-11-20', start: 600 }); // before the pretend "today" of 2026-12-01
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await w.boss.post(`/api/slots/${later.slots[1].id}/offer`, { userId: w.people.alex });
+  await w.boss.post(`/api/slots/${past.slots[0].id}/offer`, { userId: w.people.alex });
+  await w.boss.post(`/api/slots/${later.slots[0].id}/offer`, { userId: w.people.dana });
+
+  const detail = await w.boss.get(`/api/referees/${w.people.alex}`);
+  assert.equal(detail.status, 200);
+  assert.deepEqual([detail.data.referee.address, detail.data.referee.phone, detail.data.referee.email], ['12 Oak St, Sacramento', '916 555 0100', 'alex@example.com']);
+  assert.deepEqual(detail.data.assignments.map((a) => [a.date, a.role, a.status]), [['2026-12-05', 'CR', 'offered'], ['2026-12-12', 'AR1', 'offered']],
+    'future games only, in date order, only this referee\'s');
+
+  const ids = detail.data.assignments.map((a) => a.slotId);
+  assert.equal((await w.boss.post('/api/slots/clear-many', { slotIds: [] })).status, 400);
+  assert.equal((await w.boss.post('/api/slots/clear-many', { slotIds: ['x'] })).status, 400);
+  const done = await w.boss.post('/api/slots/clear-many', { slotIds: ids });
+  assert.equal(done.data.cleared, 2);
+  assert.equal((await w.boss.get(`/api/referees/${w.people.alex}`)).data.assignments.length, 0);
+  const games = (await w.boss.get('/api/games')).data.games;
+  const dana = games.flatMap((g) => g.slots).find((s) => s.ref && s.ref.name === 'Dana L');
+  assert.ok(dana, 'someone else\'s assignment is untouched');
+  assert.ok(games.flatMap((g) => g.slots).filter((s) => ids.includes(s.id)).every((s) => s.status === 'open' && !s.ref && s.fee > 0), 'cleared slots are open again');
+  assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM offer_links WHERE slot_id IN (?, ?)').get(...ids).n, 0, 'their email links stop working');
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.get(`/api/referees/${w.people.dana}`)).status, 403, 'referees cannot read each other');
+  assert.equal((await alex.post('/api/slots/clear-many', { slotIds: [dana.id] })).status, 403, 'or unassign anyone');
+  await w.close();
+});
+
+test('referee details and batch unassign never reach another league', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const zed = admin.createUser(w.db, { leagueId: otherLeague, email: 'zed@example.com', name: 'Zed', role: 'referee', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  assert.equal((await boss2.get(`/api/referees/${w.people.alex}`)).status, 404, 'cannot read our referee');
+  assert.equal((await w.boss.get(`/api/referees/${zed}`)).status, 404, 'we cannot read theirs');
+  const attempt = await boss2.post('/api/slots/clear-many', { slotIds: [w.slot(0).id] });
+  assert.equal(attempt.status, 404, 'cannot unassign our slot');
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].status, 'offered', 'nothing changed');
+  // a batch with one foreign slot changes nothing at all
+  const mine = await w.boss.post('/api/slots/clear-many', { slotIds: [w.slot(0).id] });
+  assert.equal(mine.data.cleared, 1);
+  await w.boss.post(`/api/slots/${w.slot(1).id}/offer`, { userId: w.people.dana });
+  const theirs = await boss2.post('/api/games', GAME);
+  const mixed = await w.boss.post('/api/slots/clear-many', { slotIds: [w.slot(1).id, theirs.data.game.slots[0].id] });
+  assert.equal(mixed.status, 404);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[1].status, 'offered', 'the all-or-nothing batch left our slot alone');
+  await w.close();
+});
+
+test('Files: every league gets the referee rating guide, assignors can read and edit their own copy, others cannot', async () => {
+  const w = await world();
+  const list = (await w.boss.get('/api/files')).data.files;
+  assert.deepEqual(list.map((f) => f.slug), ['referee-rating-guide']);
+  const file = (await w.boss.get('/api/files/referee-rating-guide')).data.file;
+  for (const part of ['100', '150', '200', '250', '300', '350', '400', 'shortlist', 'ECNL-RL', 'U12']) assert.ok(file.body.includes(part), part);
+
+  const saved = await w.boss.put('/api/files/referee-rating-guide', { body: '# My version\n\n- 100: my best' });
+  assert.equal(saved.status, 200);
+  assert.match((await w.boss.get('/api/files/referee-rating-guide')).data.file.body, /My version/);
+  assert.equal((await w.boss.put('/api/files/referee-rating-guide', { body: '  ' })).status, 400);
+  assert.equal((await w.boss.get('/api/files/nope')).status, 404);
+
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  const theirs = (await boss2.get('/api/files/referee-rating-guide')).data.file;
+  assert.ok(theirs.body.includes('Referee rating guide'), 'their copy is the original');
+  assert.ok(!theirs.body.includes('My version'), 'our edit did not reach them');
+  await boss2.put('/api/files/referee-rating-guide', { body: 'Their notes' });
+  assert.match((await w.boss.get('/api/files/referee-rating-guide')).data.file.body, /My version/, 'and theirs did not reach us');
+
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.get('/api/files')).status, 403, 'referees cannot open files');
+  assert.equal((await alex.put('/api/files/referee-rating-guide', { body: 'x' })).status, 403);
+  assert.equal((await browser(w.base).call('GET', '/files')).headers.get('location'), '/login', 'the page needs sign-in');
+  await w.close();
+});

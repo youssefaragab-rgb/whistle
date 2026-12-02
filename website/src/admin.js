@@ -1,11 +1,14 @@
 // Setup actions that are done from the command line (or in tests), not from the website.
 const auth = require('./auth');
 const { transaction } = require('./db');
+const { ensureDefaultFiles } = require('./files');
 
 function createLeague(db, name) {
   const clean = String(name || '').trim();
   if (!clean || clean.length > 80) throw new Error('A league name of 1 to 80 characters is required.');
-  return Number(db.prepare('INSERT INTO leagues (name) VALUES (?)').run(clean).lastInsertRowid);
+  const id = Number(db.prepare('INSERT INTO leagues (name) VALUES (?)').run(clean).lastInsertRowid);
+  ensureDefaultFiles(db);
+  return id;
 }
 
 // Creates a person directly. Used for the demo data and for tests; real people join through an invitation.

@@ -60,6 +60,7 @@ function manage(id) {
       <label class="field" for="edit-name">Name<input class="input" id="edit-name" name="name" type="text" maxlength="80" value="${esc(person.name)}" autocomplete="off"></label>
       <label class="field" for="edit-level">Level<input class="input" id="edit-level" name="level" type="text" maxlength="40" value="${esc(person.level)}" autocomplete="off"></label>
       <label class="field" for="edit-phone">Phone<input class="input" id="edit-phone" name="phone" type="tel" maxlength="30" value="${esc(person.phone)}" autocomplete="off"></label>
+      <label class="field" for="edit-address">Address<input class="input" id="edit-address" name="address" type="text" maxlength="200" value="${esc(person.address)}" autocomplete="off"></label>
       <p class="error" id="edit-error" role="alert"></p>
       <button type="submit" class="btn btn-cta">Save changes</button>
     </form>
@@ -84,7 +85,7 @@ function manage(id) {
     $('#edit-error', sheet).textContent = '';
     await busy($('[type=submit]', form), async () => {
       try {
-        await api.put(`/api/referees/${id}`, { name, level: form.elements.level.value.trim(), phone: form.elements.phone.value.trim() });
+        await api.put(`/api/referees/${id}`, { name, level: form.elements.level.value.trim(), phone: form.elements.phone.value.trim(), address: form.elements.address.value.trim() });
         sheet.close();
         await load();
         toast(`Saved ${name}.`);
