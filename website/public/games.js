@@ -72,8 +72,8 @@ async function openAssign(slotId) {
   try { data = await api.get(`/api/slots/${slotId}/candidates`); } catch (error) { return fail(error); }
   const people = data.candidates;
   const sheet = openSheet(`Assign ${slot.role}`, `${teams(game)} · ${dayText(game.date)}, ${clock(game.start)}`,
-    `<p class="caption">Available referees are listed first. Fee: $${data.slot.fee}.</p>
-    ${people.length ? `<ul class="people">${people.map((r) => `<li class="person"><div><h3>${esc(r.name)}</h3><div class="caption">${esc(r.level || 'No level set')}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'} that day` : ''}</div>
+    `<p class="caption">Available referees are listed first, then the best fit for this game${data.game.age ? ` (U${data.game.age}${data.game.top ? ', top league' : ''})` : ''} by rating. Fee: $${data.slot.fee}.</p>
+    ${people.length ? `<ul class="people">${people.map((r) => `<li class="person"><div><h3>${esc(r.name)}</h3><div class="caption">${r.rating ? `<strong class="fit fit-${r.fit}">${FIT_TEXT[r.fit]}</strong> · ${esc(ratingText(r.rating))}` : '<strong class="fit fit-unrated">Not rated</strong>'} · ${esc(r.level || 'No level set')}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'} that day` : ''}</div>
       ${r.reason ? `<div class="error">Conflict: ${esc(r.reason)}</div>` : '<div class="caption free">Available</div>'}</div>
       ${r.reason ? '' : `<button type="button" class="btn btn-cta" data-offer="${r.id}" data-name="${esc(r.name)}">Offer game<span class="sr-only"> to ${esc(r.name)}</span></button>`}</li>`).join('')}</ul>`
       : '<div class="empty"><p class="muted">No referees to offer yet.</p><a class="btn btn-primary" href="/referees">Invite referees</a></div>'}`);
@@ -108,7 +108,8 @@ function openGameForm(game = null) {
     <form class="stack grow" novalidate>
       ${field('home', 'Home team', 'text', 'required maxlength="60"', v.home)}${field('away', 'Away team', 'text', 'required maxlength="60"', v.away)}
       <div class="two">${field('date', 'Date', 'date', 'required', v.date)}${field('time', 'Start time', 'time', 'required', v.start === null ? '' : hhmm(v.start))}</div>
-      ${field('level', 'Age group and level', 'text', 'maxlength="40" placeholder="U15 Boys"', v.level)}
+      ${field('level', 'Age group and level', 'text', 'maxlength="40" placeholder="U15 Boys, or U17 ECNL" aria-describedby="level-help"', v.level)}
+      <p class="caption" id="level-help">Start with the age, like U15. Add ECNL, MLS Next, N1 or Elite for a top league. This is how referees are matched to the game.</p>
       <div class="two">${field('venue', 'Venue', 'text', 'required maxlength="60"', v.venue)}${field('field', 'Field', 'text', 'maxlength="20" placeholder="Field 1"', v.field)}</div>
       ${field('miles', 'Miles from the club (optional)', 'number', 'min="0" max="1000" step="1" inputmode="numeric"', v.miles)}
       <p class="error" id="form-error" role="alert"></p>
@@ -178,7 +179,7 @@ async function openReferee(refId, fromSlotId = null) {
   const fromGame = fromSlotId && view.games.find((g) => g.slots.some((s) => s.id === fromSlotId));
   const fromSlot = fromGame && fromGame.slots.find((s) => s.id === fromSlotId);
   const detail = (label, value, href) => `<div><dt class="caption">${label}</dt><dd>${value ? (href ? `<a href="${href}">${esc(value)}</a>` : esc(value)) : '<span class="muted">Not added</span>'}</dd></div>`;
-  const sheet = openSheet(r.name, `${r.level || 'No level set'}${r.active ? '' : ' · Inactive'}`, `
+  const sheet = openSheet(r.name, `${r.level || 'No level set'} · ${ratingText(r.rating)}${r.active ? '' : ' · Inactive'}`, `
     <dl class="details">${detail('Email', r.email, `mailto:${encodeURI(r.email)}`)}${detail('Phone', r.phone, r.phone ? `tel:${r.phone.replace(/[^0-9+]/g, '')}` : '')}${detail('Address', r.address)}</dl>
     <p class="caption">Contact details and address are added on the <a href="/referees">Referees page</a>.</p>
     ${fromSlot ? `<button type="button" class="btn btn-secondary" id="unassign-here">Unassign from ${esc(teams(fromGame))}, ${fromSlot.role}</button>` : ''}
@@ -234,9 +235,61 @@ async function openReferee(refId, fromSlotId = null) {
   };
 }
 
+// Suggest assignments: the server fills open slots on paper following the rating guide; the assignor keeps or drops each pick.
+async function openSuggest() {
+  let data;
+  try { data = await busy($('#suggest'), () => api.post('/api/assign/suggest')); } catch (error) { return fail(error); }
+  if (!data) return;
+  const picks = data.picks;
+  const notes = [];
+  if (data.unfilled) notes.push(`${data.unfilled} open ${data.unfilled === 1 ? 'slot' : 'slots'} had no suitable free referee.`);
+  if (data.unrated) notes.push(`${data.unrated} ${data.unrated === 1 ? 'referee has' : 'referees have'} no rating and ${data.unrated === 1 ? 'was' : 'were'} left out. Rate them on the Referees page.`);
+  const sheet = openSheet('Suggested assignments', 'Biggest games first, each with the best-rated free referee who suits it. Nothing is offered until you press the button.', `
+    ${notes.length ? `<div class="stack">${notes.map((n) => `<p class="caption">${esc(n)}</p>`).join('')}</div>` : ''}
+    ${picks.length ? `<div class="row between"><strong id="pick-count"></strong><label class="check"><input type="checkbox" id="keep-all" checked> Select all</label></div>
+      <ul class="people">${picks.map((p, i) => `<li class="person"><label class="check grow"><input type="checkbox" data-keep="${i}" checked aria-label="Offer ${esc(p.role)} on ${esc(`${p.home} vs ${p.away}`)} to ${esc(p.name)}">
+        <span><strong>${esc(p.name)}</strong> <span class="caption">${esc(ratingText(p.rating))}${p.fit === 'stretch' ? ' · <strong class="fit fit-stretch">Stretch</strong>' : ''}</span><br>${p.role} · ${esc(`${p.home} vs ${p.away}`)}<br>
+        <span class="caption">${dayText(p.date)}, ${clock(p.start)} · ${esc([p.level, p.venue, p.field].filter(Boolean).join(' · '))}</span></span></label></li>`).join('')}</ul>
+      <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="button" class="btn btn-cta btn-block" id="offer-kept">Offer</button></div>`
+      : '<div class="empty"><p class="muted">Nothing to suggest right now. Open slots may need rated referees who are free, or games with a level such as U15.</p></div>'}`);
+  sheet.onclick = null;
+  sheet.onchange = null;
+  if (!picks.length) return;
+  const boxes = () => [...sheet.querySelectorAll('[data-keep]')];
+  const sync = () => {
+    const n = boxes().filter((b) => b.checked).length;
+    $('#pick-count', sheet).textContent = `${n} of ${picks.length} selected`;
+    $('#offer-kept', sheet).disabled = n === 0;
+    $('#offer-kept', sheet).textContent = n ? `Offer ${n} ${n === 1 ? 'game' : 'games'}` : 'Offer';
+    $('#keep-all', sheet).checked = n === picks.length;
+  };
+  sync();
+  sheet.onchange = (event) => {
+    if (event.target.id === 'keep-all') boxes().forEach((b) => { b.checked = event.target.checked; });
+    sync();
+  };
+  sheet.onclick = async (event) => {
+    const go = event.target.closest('#offer-kept');
+    if (!go) return;
+    const keep = boxes().filter((b) => b.checked).map((b) => picks[Number(b.dataset.keep)]);
+    await busy(go, async () => {
+      let result;
+      try { result = await api.post('/api/assign/apply', { picks: keep.map((p) => ({ slotId: p.slotId, userId: p.userId })) }); } catch (error) { return fail(error); }
+      sheet.close();
+      await load();
+      refreshSummary();
+      $('main').focus();
+      toast(result.failed.length
+        ? `Offered ${result.offered}. ${result.failed.length} could not be offered: ${result.failed[0].error}`
+        : `Offered ${result.offered} ${result.offered === 1 ? 'game' : 'games'}. Referees were emailed.`);
+    });
+  };
+}
+
 function main() {
   $('#search').addEventListener('input', (event) => { view.query = event.target.value; render(); });
   $('#new-game').addEventListener('click', openNewGame);
+  $('#suggest').addEventListener('click', openSuggest);
   $('main').addEventListener('click', (event) => {
     const filter = event.target.closest('[data-filter]');
     const assign = event.target.closest('[data-assign]');

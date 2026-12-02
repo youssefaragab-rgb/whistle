@@ -37,10 +37,13 @@
 - Files tab (assignor): saved documents for the league. It starts with the referee rating guide (100 to 400), which the assignor can edit or download. The ratings are a guide only; Whistle does not use them yet.
 
 - Referees are emailed when they are taken off a game (one at a time, in a batch, or replaced by someone else), when a game they hold changes teams, date, time or place, and when an assignor undoes an unassign (a correction email). Changing only the level or miles sends nothing. A failed email never blocks the change.
+- Referee ratings (Phase 2, step 4): the assignor sets each referee's rating, 100 to 400, in Manage on the Referees page. The Assign list is ranked (free, then best fit, then better rating, then lighter day). Games has a Suggest assignments button: it fills open slots of upcoming games on paper, biggest games first, and the assignor reviews and offers only what they keep. Referees with no rating are left out of suggestions.
 
 **Not built yet, noticed while doing the above**
 
-- Assign ranking (the 100 to 400 rating system used to suggest referees) is described in the Files guide but not built. Referees have no rating field yet.
+- Distance is not used when ranking or suggesting referees. Whistle does not know where referees live relative to a venue. Needs a referee home location and a way to measure distance (a mapping service or a zip-code table).
+- "Top league" and the game's age are read from the level text (for example "U17 ECNL"). A separate Top league checkbox on the game would be less fragile.
+- Where the rating guide is silent (a 200 as Center, a 350 as AR) Whistle uses the reading written in the Files guide. Confirm or adjust it in `src/rules.js` (`fitFor`).
 
 **Email setup (what is still needed from the owner)**
 

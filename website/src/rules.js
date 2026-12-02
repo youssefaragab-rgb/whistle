@@ -47,4 +47,43 @@ function checkSettings({ gameLength, fees }) {
 const isDate = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
 
-module.exports = { GAME_LENGTH, ALL_DAY, FEES, clock, blocker, checkAvailability, checkSettings, isDate };
+/* ---------- referee ratings (see the "Referee rating guide" file) ---------- */
+// 100 is the assignor's shortlist, 150 the most experienced regular, up to 400 for people just starting out.
+const RATINGS = [100, 150, 200, 250, 300, 350, 400];
+const RATING_NAMES = { 100: 'Shortlist', 150: 'Center, all games', 200: 'AR, all games', 250: 'Lower levels, all ages', 300: 'Center up to U15', 350: 'Center U12', 400: 'Just starting out' };
+
+// Reads a game's level text, such as "U15 Boys" or "U17 ECNL". The age is the number after the U. Words like N1, MLS Next,
+// ECNL, ECNL-RL, "top" or "elite" mark a top league. A level with no U-number is treated as the oldest age, to be careful.
+function parseLevel(text) {
+  const value = String(text || '');
+  const age = value.match(/\bU[- ]?(\d{1,2})\b/i);
+  return { age: age ? Number(age[1]) : null, top: /\b(n1|mls[ -]?next|ecnl(-?rl)?|top|elite)\b/i.test(value) };
+}
+
+// How well a rating suits a role in a game: 'fit', 'stretch' (possible, the assignor's call) or 'no'.
+// This is Whistle's reading of the guide. Change the numbers here to change what Whistle suggests.
+function fitFor(rating, role, level) {
+  const age = level.age ?? 19;
+  const top = level.top;
+  const center = role === 'CR';
+  switch (rating) {
+    case 100: case 150: return 'fit';
+    case 200: return center && top ? 'no' : 'fit'; // AR anywhere; Center at lower levels like a 250
+    case 250:
+      if (center) return top ? 'no' : 'fit'; // Centers for all ages at lower levels
+      return !top ? (age <= 19 ? 'fit' : 'stretch') : (age <= 15 ? 'fit' : 'no'); // ARs up to U19 lower levels; top leagues up to U15
+    case 300:
+      if (center) return top ? (age <= 12 ? 'stretch' : 'no') : (age <= 15 ? 'fit' : 'no');
+      return top ? (age <= 15 ? 'stretch' : 'no') : (age <= 15 ? 'fit' : 'stretch');
+    case 350: return top ? 'no' : center ? (age <= 12 ? 'fit' : 'no') : (age <= 15 ? 'fit' : 'no');
+    case 400: return !center && !top && age <= 15 ? 'fit' : 'no';
+    default: return 'unrated';
+  }
+}
+
+// Which games to fill first: top leagues, then the oldest ages.
+const gamePriority = (level) => (level.top ? 100 : 0) + (level.age ?? 19);
+const FIT_ORDER = { fit: 0, stretch: 1, unrated: 2, no: 3 };
+
+module.exports = {
+  RATINGS, RATING_NAMES, parseLevel, fitFor, gamePriority, FIT_ORDER, GAME_LENGTH, ALL_DAY, FEES, clock, blocker, checkAvailability, checkSettings, isDate };

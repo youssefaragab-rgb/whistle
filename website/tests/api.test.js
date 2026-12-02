@@ -1080,3 +1080,143 @@ test('a broken email service never stops unassigning or editing a game', async (
   assert.ok((await w.boss.get('/api/games')).data.games[0].slots.every((s) => s.status === 'open'));
   await w.close();
 });
+
+/* ---------- ratings and suggested assignments ---------- */
+async function rated(w, email, name, rating) {
+  const refId = admin.createUser(w.db, { leagueId: w.leagueId, email, name, role: 'referee', password: PASSWORD });
+  if (rating) assert.equal((await w.boss.put(`/api/referees/${refId}`, { name, rating })).status, 200);
+  return refId;
+}
+
+test('only the assignor sets a rating, and it must be one of 100 to 400 or empty', async () => {
+  const w = await world();
+  const set = await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', rating: 150 });
+  assert.equal(set.data.referee.rating, 150);
+  assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).rating, 150);
+  assert.equal((await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M' })).data.referee.rating, 150, 'leaving it out keeps it');
+  for (const bad of [120, 50, 'high', 450, -1]) assert.equal((await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', rating: bad })).status, 400, String(bad));
+  assert.equal((await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', rating: null })).data.referee.rating, null, 'empty clears it');
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', rating: 100 })).status, 403, 'referees cannot rate themselves');
+  await w.close();
+});
+
+test('the Assign list puts free, well-suited, better-rated referees first', async () => {
+  const w = await world();
+  const game = (await w.boss.post('/api/games', { ...GAME, level: 'U19 ECNL', date: '2026-12-12', start: 600 })).data.game;
+  const r400 = await rated(w, 'r400@example.com', 'Rookie', 400);
+  const r150 = await rated(w, 'r150@example.com', 'Chris', 150);
+  const r100 = await rated(w, 'r100@example.com', 'Ace', 100);
+  const r250 = await rated(w, 'r250@example.com', 'Mid', 250);
+  const busy = await rated(w, 'busy@example.com', 'Busy', 100);
+  const busyApi = await w.login('busy@example.com');
+  await busyApi.put('/api/availability/2026-12-12', { status: 'out' });
+
+  const list = (await w.boss.get(`/api/slots/${game.slots[0].id}/candidates`)).data;
+  assert.deepEqual([list.game.age, list.game.top], [19, true]);
+  const names = list.candidates.map((c) => `${c.name}:${c.fit}`);
+  // free and suited first (Ace 100, Chris 150), then free but not suited (Mid 250, Rookie 400, unrated Alex/Dana), the unavailable last
+  assert.deepEqual(names.slice(0, 2), ['Ace:fit', 'Chris:fit']);
+  assert.ok(names.indexOf('Mid:no') < names.indexOf('Busy:fit'), 'a free referee who is not suited still comes before one who is unavailable');
+  assert.equal(names.at(-1), 'Busy:fit');
+  assert.ok(names.includes('Rookie:no') && names.includes('Alex M:unrated'));
+  assert.ok(list.candidates.slice(0, 2).every((c) => !c.reason));
+  void [r400, r150, r100, r250, busy];
+  await w.close();
+});
+
+test('suggested assignments fill the biggest games first with the best suitable free referee, and offer nothing until applied', async () => {
+  const w = await world();
+  await w.boss.del(`/api/games/${w.game.id}`);
+  const top = (await w.boss.post('/api/games', { ...GAME, home: 'Elite A', away: 'Elite B', level: 'U19 ECNL', date: '2026-12-12', start: 600 })).data.game;
+  const small = (await w.boss.post('/api/games', { ...GAME, home: 'Tiny A', away: 'Tiny B', level: 'U12 Boys', date: '2026-12-12', start: 630 })).data.game;
+  const past = (await w.boss.post('/api/games', { ...GAME, home: 'Old A', away: 'Old B', level: 'U12', date: '2026-11-20', start: 600 })).data.game;
+  const r100 = await rated(w, 'r100@example.com', 'Ace', 100);
+  const r150 = await rated(w, 'r150@example.com', 'Chris', 150);
+  const r350 = await rated(w, 'r350@example.com', 'Newer', 350);
+  const r400 = await rated(w, 'r400@example.com', 'Rookie', 400);
+
+  const result = (await w.boss.post('/api/assign/suggest')).data;
+  const pick = (slot) => result.picks.find((p) => p.slotId === slot.id);
+  assert.equal(pick(top.slots[0]).userId, r100, 'the best referee takes the top game as Center');
+  assert.equal(pick(top.slots[1]).userId, r150, 'then the next best as AR');
+  assert.equal(pick(top.slots[2]), undefined, 'nobody suits the third top-league slot');
+  assert.equal(pick(small.slots[0]).userId, r350, 'the U12 Center goes to a 350, because 100 and 150 are busy at that time on the same morning');
+  assert.equal(pick(small.slots[1]).userId, r400, 'and an AR to the 400');
+  assert.ok(!result.picks.some((p) => p.gameId === past.id), 'games in the past are left alone');
+  assert.equal(result.unrated, 2, 'Alex and Dana have no rating and are left out');
+  assert.ok(result.unfilled >= 1);
+  assert.equal(new Set(result.picks.map((p) => `${p.userId}|${p.gameId}`)).size, result.picks.length, 'nobody twice on one game');
+  assert.equal((await w.boss.get('/api/games')).data.games.flatMap((g) => g.slots).filter((s) => s.status !== 'open').length, 0, 'suggesting changes nothing');
+  assert.equal(w.sent.length, 0, 'and sends nothing');
+
+  // keep only two picks and apply them
+  const keep = [pick(top.slots[0]), pick(small.slots[1])];
+  const applied = await w.boss.post('/api/assign/apply', { picks: keep.map((p) => ({ slotId: p.slotId, userId: p.userId })) });
+  assert.equal(applied.status, 200);
+  assert.deepEqual([applied.data.offered, applied.data.failed.length], [2, 0]);
+  await tick();
+  assert.deepEqual(w.sent.map((m) => m.to).sort(), ['r100@example.com', 'r400@example.com']);
+  const games = (await w.boss.get('/api/games')).data.games.flatMap((g) => g.slots);
+  assert.equal(games.filter((s) => s.status === 'offered').length, 2, 'only what was kept');
+
+  // a second run no longer proposes the offered slots, and the same picks cannot be applied twice
+  const again = (await w.boss.post('/api/assign/suggest')).data;
+  assert.ok(!again.picks.some((p) => keep.some((k) => k.slotId === p.slotId)));
+  const twice = await w.boss.post('/api/assign/apply', { picks: [{ slotId: keep[0].slotId, userId: keep[0].userId }] });
+  assert.equal(twice.data.offered, 0);
+  assert.match(twice.data.failed[0].error, /no longer open/);
+  await w.close();
+});
+
+test('suggestions respect availability and never double-book someone', async () => {
+  const w = await world();
+  await w.boss.del(`/api/games/${w.game.id}`);
+  const first = (await w.boss.post('/api/games', { ...GAME, level: 'U17', date: '2026-12-12', start: 600 })).data.game;
+  const second = (await w.boss.post('/api/games', { ...GAME, home: 'B1', away: 'B2', level: 'U17', date: '2026-12-12', start: 630 })).data.game;
+  const ace = await rated(w, 'ace@example.com', 'Ace', 100);
+  const chris = await rated(w, 'chris@example.com', 'Chris', 150);
+  const third = await rated(w, 'third@example.com', 'Third', 200);
+  const fourth = await rated(w, 'fourth@example.com', 'Fourth', 250);
+  const out = await rated(w, 'out@example.com', 'Away', 100);
+  const outApi = await w.login('out@example.com');
+  await outApi.put('/api/availability/2026-12-12', { status: 'out' });
+
+  const { picks } = (await w.boss.post('/api/assign/suggest')).data;
+  assert.ok(!picks.some((p) => p.userId === out), 'someone marked unavailable is never suggested');
+  const on = (game) => picks.filter((p) => p.gameId === game.id).map((p) => `${p.role}:${p.userId}`).sort();
+  assert.deepEqual(on(first), [`AR1:${chris}`, `AR2:${third}`, `CR:${ace}`].sort(), 'the first game gets the three best');
+  // the second game starts 30 minutes later, so Ace, Chris and Third are busy; only Fourth is left
+  assert.deepEqual(on(second), [`CR:${fourth}`]);
+  const everyone = picks.map((p) => p.userId);
+  assert.equal(everyone.filter((u) => u === ace).length, 1, 'nobody is booked twice at overlapping times');
+  await w.close();
+});
+
+test('suggestions are for assignors only and never reach another league', async () => {
+  const w = await world();
+  await rated(w, 'ace@example.com', 'Ace', 100);
+  const open = (await w.boss.get('/api/games')).data.games[0].slots[0];
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.post('/api/assign/suggest')).status, 403);
+  assert.equal((await alex.post('/api/assign/apply', { picks: [{ slotId: open.id, userId: w.people.alex }] })).status, 403);
+  assert.equal((await api(browser(w.base)).post('/api/assign/suggest')).status, 401);
+  assert.equal((await w.boss.post('/api/assign/apply', { picks: [] })).status, 400);
+  assert.equal((await w.boss.post('/api/assign/apply', { picks: [{ slotId: 'x', userId: 1 }] })).status, 400);
+
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  const theirs = (await boss2.post('/api/assign/suggest')).data;
+  assert.deepEqual([theirs.picks.length, theirs.unrated, theirs.unfilled], [0, 0, 0], 'they see nothing of our games or referees');
+  const ace = w.db.prepare(`SELECT id FROM users WHERE email = 'ace@example.com'`).get().id;
+  const stolen = await boss2.post('/api/assign/apply', { picks: [{ slotId: open.id, userId: ace }] });
+  assert.equal(stolen.data.offered, 0, 'they cannot offer our slot');
+  assert.equal(stolen.data.failed.length, 1);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].status, 'open', 'our slot is untouched');
+  const zed = admin.createUser(w.db, { leagueId: otherLeague, email: 'zed@example.com', name: 'Zed', role: 'referee', password: PASSWORD });
+  await boss2.put(`/api/referees/${zed}`, { name: 'Zed', rating: 100 });
+  const ours = (await w.boss.post('/api/assign/suggest')).data;
+  assert.ok(!ours.picks.some((p) => p.userId === zed), 'their referee is never suggested to us');
+  await w.close();
+});

@@ -13,8 +13,8 @@ function render() {
   const { referees, invites } = data;
   $('#people').innerHTML = referees.length
     ? `<div class="card table-wrap"><table><caption class="sr-only">Referees in your league</caption>
-        <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Level</th><th scope="col">Games</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>${referees.map((r) => `<tr><th scope="row">${esc(r.name)}</th><td class="wrap">${esc(r.email)}</td><td>${esc(r.phone || '—')}</td><td>${esc(r.level || '—')}</td>
+        <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Level</th><th scope="col">Rating</th><th scope="col">Games</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>${referees.map((r) => `<tr><th scope="row">${esc(r.name)}</th><td class="wrap">${esc(r.email)}</td><td>${esc(r.phone || '—')}</td><td>${esc(r.level || '—')}</td><td>${r.rating ? esc(r.rating) : '—'}</td>
           <td>${r.holds}</td>
           <td><span class="chip ${r.active ? 'chip-confirmed' : 'chip-open'}">${icon(r.active ? 'check' : 'plus')}${r.active ? 'Active' : 'Inactive'}</span></td>
           <td class="right"><button type="button" class="btn btn-secondary" data-manage="${r.id}" aria-label="Manage ${esc(r.name)}">Manage</button></td></tr>`).join('')}</tbody></table></div>`
@@ -59,6 +59,11 @@ function manage(id) {
     <form class="stack" id="edit-form" novalidate>
       <label class="field" for="edit-name">Name<input class="input" id="edit-name" name="name" type="text" maxlength="80" value="${esc(person.name)}" autocomplete="off"></label>
       <label class="field" for="edit-level">Level<input class="input" id="edit-level" name="level" type="text" maxlength="40" value="${esc(person.level)}" autocomplete="off"></label>
+      <label class="field" for="edit-rating">Rating<select class="input" id="edit-rating" name="rating">
+        <option value=""${person.rating ? '' : ' selected'}>Not rated</option>
+        ${Object.entries(RATING_NAMES).map(([value, name]) => `<option value="${value}"${person.rating === Number(value) ? ' selected' : ''}>${value} · ${esc(name)}</option>`).join('')}
+      </select></label>
+      <p class="caption">Used to rank who to offer games to. See the guide in Files.</p>
       <label class="field" for="edit-phone">Phone<input class="input" id="edit-phone" name="phone" type="tel" maxlength="30" value="${esc(person.phone)}" autocomplete="off"></label>
       <label class="field" for="edit-address">Address<input class="input" id="edit-address" name="address" type="text" maxlength="200" value="${esc(person.address)}" autocomplete="off"></label>
       <p class="error" id="edit-error" role="alert"></p>
@@ -85,7 +90,7 @@ function manage(id) {
     $('#edit-error', sheet).textContent = '';
     await busy($('[type=submit]', form), async () => {
       try {
-        await api.put(`/api/referees/${id}`, { name, level: form.elements.level.value.trim(), phone: form.elements.phone.value.trim(), address: form.elements.address.value.trim() });
+        await api.put(`/api/referees/${id}`, { name, level: form.elements.level.value.trim(), phone: form.elements.phone.value.trim(), address: form.elements.address.value.trim(), rating: form.elements.rating.value === '' ? null : Number(form.elements.rating.value) });
         sheet.close();
         await load();
         toast(`Saved ${name}.`);

@@ -290,12 +290,12 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
 
   /* ---------- referees (assignor) ---------- */
   const refereeInLeague = (refId, leagueId) => {
-    const person = db.prepare(`SELECT id, name, email, level, phone, address, active FROM users WHERE id = ? AND league_id = ? AND role = 'referee'`).get(id(refId), leagueId);
+    const person = db.prepare(`SELECT id, name, email, level, phone, address, rating, active FROM users WHERE id = ? AND league_id = ? AND role = 'referee'`).get(id(refId), leagueId);
     if (!person) throw new HttpError(404, 'That referee was not found.');
     return person;
   };
   const refereeView = (person) => ({
-    id: person.id, name: person.name, email: person.email, level: person.level, phone: person.phone, address: person.address, active: Boolean(person.active),
+    id: person.id, name: person.name, email: person.email, level: person.level, phone: person.phone, address: person.address, rating: person.rating, active: Boolean(person.active),
     holds: db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status <> 'open'`).get(person.id).n,
   });
 
@@ -306,7 +306,10 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     const phone = text(body.phone, 'Phone', { max: 30, optional: true });
     if (!/^[0-9+().\-\s]*$/.test(phone)) throw new HttpError(400, 'A phone number can only have digits, spaces and + ( ) - .');
     const address = text(body.address, 'Address', { max: 200, optional: true });
-    db.prepare('UPDATE users SET name = ?, level = ?, phone = ?, address = ? WHERE id = ?').run(name, level, phone, address, person.id);
+    // The rating is chosen by the assignor only: one of 100, 150, ... 400, or empty for "not rated".
+    const rating = body.rating === undefined ? person.rating : (body.rating === null || body.rating === '' ? null : Number(body.rating));
+    if (rating !== null && !rules.RATINGS.includes(rating)) throw new HttpError(400, 'Choose a rating from 100 to 400, or leave it empty.');
+    db.prepare('UPDATE users SET name = ?, level = ?, phone = ?, address = ?, rating = ? WHERE id = ?').run(name, level, phone, address, rating, person.id);
     return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
   });
 
@@ -340,7 +343,7 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   });
 
   route('GET', '/api/referees', 'assignor', async ({ user }) => ({
-    referees: db.prepare(`SELECT id, name, email, level, phone, address, active FROM users WHERE league_id = ? AND role = 'referee' ORDER BY active DESC, name`).all(user.league_id)
+    referees: db.prepare(`SELECT id, name, email, level, phone, address, rating, active FROM users WHERE league_id = ? AND role = 'referee' ORDER BY active DESC, name`).all(user.league_id)
       .map(refereeView),
     invites: db.prepare(`SELECT id, name, email, role, expires_at AS expiresAt FROM invites
       WHERE league_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id DESC`).all(user.league_id, now()),
@@ -489,41 +492,109 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     return { cleared: taken.length };
   });
 
+  // Referees who could take a slot, best first: free people before clashing ones, then how well their rating suits the game,
+  // then the better rating (lower number), then the lighter day. The assignor can still offer to anyone who is free.
   route('GET', '/api/slots/:id/candidates', 'assignor', async ({ params, user }) => {
     const slot = slotForLeague(id(params.id), user.league_id);
     const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
     const settings = settingsFor(user.league_id);
-    const people = db.prepare(`SELECT id, name, level FROM users WHERE league_id = ? AND role = 'referee' AND active = 1
+    const level = rules.parseLevel(game.level);
+    const people = db.prepare(`SELECT id, name, level, rating FROM users WHERE league_id = ? AND role = 'referee' AND active = 1
       AND id NOT IN (SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL AND id <> ?)`).all(user.league_id, game.id, slot.id);
     const candidates = people.map((person) => {
       const held = heldGames(person.id);
-      return { ...person, reason: rules.blocker({ game, otherGames: held, availability: availabilityFor(person.id, game.date), gameLength: settings.gameLength }),
+      return { ...person, fit: person.rating ? rules.fitFor(person.rating, slot.role, level) : 'unrated',
+        reason: rules.blocker({ game, otherGames: held, availability: availabilityFor(person.id, game.date), gameLength: settings.gameLength }),
         gamesThatDay: held.filter((g) => g.date === game.date).length };
-    }).sort((a, b) => Boolean(a.reason) - Boolean(b.reason) || a.gamesThatDay - b.gamesThatDay || a.name.localeCompare(b.name));
-    return { slot: { id: slot.id, role: slot.role, fee: settings.fees[slot.role] }, candidates };
+    }).sort((a, b) => Boolean(a.reason) - Boolean(b.reason) || rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit]
+      || (a.rating ?? 999) - (b.rating ?? 999) || a.gamesThatDay - b.gamesThatDay || a.name.localeCompare(b.name));
+    return { slot: { id: slot.id, role: slot.role, fee: settings.fees[slot.role] }, game: { level: game.level, age: level.age, top: level.top }, candidates };
   });
 
-  route('POST', '/api/slots/:id/offer', 'assignor', async ({ params, body, user }) => {
-    const slot = slotForLeague(id(params.id), user.league_id);
+  // Offers a slot to a referee (used by the Assign list and by Suggest assignments). Throws a clear error if the rules say no.
+  function makeOffer(slotId, refereeId, actor) {
+    const slot = slotForLeague(slotId, actor.league_id);
     const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
-    const target = db.prepare(`SELECT id, name, email FROM users WHERE id = ? AND league_id = ? AND role = 'referee' AND active = 1`).get(whole(body.userId, 'Referee', { min: 1, max: 1e9 }), user.league_id);
+    const target = db.prepare(`SELECT id, name, email FROM users WHERE id = ? AND league_id = ? AND role = 'referee' AND active = 1`).get(refereeId, actor.league_id);
     if (!target) throw new HttpError(404, 'That referee was not found.');
     if (db.prepare('SELECT 1 FROM slots WHERE game_id = ? AND user_id = ? AND id <> ?').get(game.id, target.id, slot.id)) {
       throw new HttpError(409, `${target.name} is already on this game.`);
     }
     const reason = whyBlocked(target.id, game);
     if (reason) throw new HttpError(409, `${target.name} cannot take this game: ${reason}.`);
-    changeSlot(slot, user.id, target.id, 'offered');
-    if (slot.user_id && slot.user_id !== target.id) tellUnassigned(slot, user); // replacing someone: the previous referee is told
+    changeSlot(slot, actor.id, target.id, 'offered');
+    if (slot.user_id && slot.user_id !== target.id) tellUnassigned(slot, actor); // replacing someone: the previous referee is told
     // Tell the referee by email. A failed email never stops the offer, and the offer is also waiting on their Home page.
     const fee = db.prepare('SELECT fee FROM slots WHERE id = ?').get(slot.id).fee;
     const answerToken = auth.newToken();
     db.prepare('INSERT INTO offer_links (slot_id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)')
       .run(slot.id, target.id, auth.fingerprint(answerToken), now() + OFFER_LINK_DAYS * 86400000);
-    Promise.resolve().then(() => mail.send({ to: target.email, ...offerEmail({ name: target.name, assignorName: user.name, leagueName: user.league_name,
+    Promise.resolve().then(() => mail.send({ to: target.email, ...offerEmail({ name: target.name, assignorName: actor.name, leagueName: actor.league_name,
       game, role: slot.role, fee, link: `${config.baseUrl}/home`, answerLink: `${config.baseUrl}/offer/${answerToken}` }) }))
       .catch((error) => console.error(`[mail] could not send an offer email: ${error.message}`));
     return { slot: { id: slot.id, status: 'offered', ref: { id: target.id, name: target.name } } };
+  }
+
+  route('POST', '/api/slots/:id/offer', 'assignor', async ({ params, body, user }) =>
+    makeOffer(id(params.id), whole(body.userId, 'Referee', { min: 1, max: 1e9 }), user));
+
+  /* ---------- suggest assignments (assignor) ---------- */
+  // Fills the open slots of upcoming games on paper only, following the rating guide: the biggest games first (top leagues, then
+  // the oldest ages), each given the best-rated free referee whose rating suits it. Nothing is offered until the assignor says so.
+  // Referees with no rating are left out, and a "stretch" pick is only used when nobody fits. Distance is not used yet.
+  route('POST', '/api/assign/suggest', 'assignor', async ({ user }) => {
+    const settings = settingsFor(user.league_id);
+    const games = db.prepare(`SELECT * FROM games WHERE league_id = ? AND date >= ?`).all(user.league_id, todayText())
+      .map((game) => ({ game, level: rules.parseLevel(game.level) }))
+      .sort((a, b) => rules.gamePriority(b.level) - rules.gamePriority(a.level) || a.game.date.localeCompare(b.game.date) || a.game.start_min - b.game.start_min || a.game.id - b.game.id);
+    const referees = db.prepare(`SELECT id, name, rating FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND rating IS NOT NULL`).all(user.league_id);
+    const unrated = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND rating IS NULL`).get(user.league_id).n;
+    const held = new Map(referees.map((r) => [r.id, heldGames(r.id)])); // grows as suggestions are made, so one person is not double-booked
+    const roleOrder = { CR: 0, AR1: 1, AR2: 2 };
+    const picks = [];
+    const unfilled = [];
+    for (const { game, level } of games) {
+      const slots = db.prepare(`SELECT * FROM slots WHERE game_id = ? AND status = 'open'`).all(game.id).sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
+      const onGame = new Set(db.prepare('SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL').all(game.id).map((r) => r.user_id));
+      for (const slot of slots) {
+        const options = referees.filter((r) => !onGame.has(r.id))
+          .map((r) => ({ r, fit: rules.fitFor(r.rating, slot.role, level), mine: held.get(r.id) }))
+          .filter((o) => o.fit === 'fit' || o.fit === 'stretch')
+          .filter((o) => !rules.blocker({ game, otherGames: o.mine, availability: availabilityFor(o.r.id, game.date), gameLength: settings.gameLength }))
+          .sort((a, b) => rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit] || a.r.rating - b.r.rating
+            || a.mine.filter((g) => g.date === game.date).length - b.mine.filter((g) => g.date === game.date).length || a.mine.length - b.mine.length || a.r.name.localeCompare(b.r.name));
+        const best = options[0];
+        if (!best) { unfilled.push({ slotId: slot.id, gameId: game.id, role: slot.role }); continue; }
+        picks.push({ slotId: slot.id, gameId: game.id, role: slot.role, userId: best.r.id, name: best.r.name, rating: best.r.rating, fit: best.fit,
+          home: game.home, away: game.away, date: game.date, start: game.start_min, level: game.level, venue: game.venue, field: game.field });
+        best.mine.push(game);
+        onGame.add(best.r.id);
+      }
+    }
+    return { picks, unfilled: unfilled.length, unrated };
+  });
+
+  // Offers the picks the assignor kept. Each one goes through the same rules as a normal offer, so a pick that is no longer
+  // possible (someone's availability changed) is reported and the rest still go through.
+  route('POST', '/api/assign/apply', 'assignor', async ({ body, user }) => {
+    const picks = body.picks;
+    if (!Array.isArray(picks) || !picks.length || picks.length > 300) throw new HttpError(400, 'Choose between 1 and 300 offers.');
+    const offered = [];
+    const failed = [];
+    for (const pick of picks) {
+      const slotId = whole(pick && pick.slotId, 'Slot', { min: 1, max: 1e12 });
+      const userId = whole(pick && pick.userId, 'Referee', { min: 1, max: 1e12 });
+      try {
+        const slot = slotForLeague(slotId, user.league_id);
+        if (slot.status !== 'open') throw new HttpError(409, 'That slot is no longer open.');
+        makeOffer(slotId, userId, user);
+        offered.push(slotId);
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        failed.push({ slotId, error: error.message });
+      }
+    }
+    return { offered: offered.length, failed };
   });
 
   route('POST', '/api/slots/:id/clear', 'assignor', async ({ params, user }) => {

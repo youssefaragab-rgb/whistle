@@ -272,3 +272,8 @@ body.auth { display: block; }
 .doc p { margin: 0; }
 .doc-list { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-2); }
 .doc-editor { height: auto; min-height: 420px; padding: var(--space-3); line-height: 1.5; resize: vertical; font: inherit; }
+
+/* ---------- Referee ratings ---------- */
+.fit-fit { color: var(--teal-text); }
+.fit-stretch { color: var(--ink); }
+.fit-no, .fit-unrated { color: var(--ink-muted); }

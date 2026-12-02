@@ -112,6 +112,8 @@ const MIGRATIONS = [
      updated_at INTEGER NOT NULL,
      UNIQUE (league_id, slug)
    );`,
+  // 7: a referee's rating from 100 (the assignor's shortlist) to 400 (just starting out). Empty means not rated yet.
+  `ALTER TABLE users ADD COLUMN rating INTEGER CHECK (rating IN (100, 150, 200, 250, 300, 350, 400));`,
 ];
 
 function open(file) {

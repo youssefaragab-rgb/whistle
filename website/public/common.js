@@ -21,6 +21,10 @@ const ICONS = {
   copy: 'M9 9h11v11H9zM5 15V5h10',
   file: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
 };
+// Referee ratings, 100 (the assignor's shortlist) to 400 (just starting out). See the Referee rating guide in Files.
+const RATING_NAMES = { 100: 'Shortlist', 150: 'Center, all games', 200: 'AR, all games', 250: 'Lower levels, all ages', 300: 'Center up to U15', 350: 'Center U12', 400: 'Just starting out' };
+const ratingText = (rating) => (rating ? `${rating} · ${RATING_NAMES[rating]}` : 'Not rated');
+const FIT_TEXT = { fit: 'Good fit', stretch: 'Stretch', no: 'Not suited', unrated: 'Not rated' };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 
 // Anything typed by a person goes through esc() before it is shown on a page.
