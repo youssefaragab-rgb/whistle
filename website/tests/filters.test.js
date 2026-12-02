@@ -33,19 +33,15 @@ test('no filters shows every game', () => {
   assert.deepEqual(F.activeGameFilters(F.newGameFilters()), []);
 });
 
-test('games: by date range, time of day and day of the week', () => {
+test('games: by date range and start time', () => {
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ dateFrom: '2026-12-06', dateTo: '2026-12-12' }))), [2, 3], 'both ends are included');
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ dateFrom: '2026-12-12' }))), [3, 4]);
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ timeFrom: '12:00' }))), [2, 3]);
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ timeTo: '10:00' }))), [1, 4], 'a 10:00 start is included');
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ timeFrom: '09:30', timeTo: '14:00' }))), [2, 4]);
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ days: ['6'] }))), [1, 3], 'Saturdays (5 and 12 December)');
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ days: ['0'] }))), [2, 4], 'Sundays');
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ days: ['0', '6'] }))), [1, 2, 3, 4], 'weekends');
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ days: ['3'] }))), []);
 });
 
-test('games: by venue, age, gender, level type and preset', () => {
+test('games: by venue, age, gender and level type', () => {
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ venues: ['North Park'] }))), [1, 3]);
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ venues: ['North Park', 'East Field'] }))), [1, 3, 4], 'several venues add together');
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ ages: ['12', '17'] }))), [1, 3]);
@@ -54,9 +50,6 @@ test('games: by venue, age, gender, level type and preset', () => {
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ genders: ['Not stated'] }))), [3, 4]);
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ tiers: ['top'] }))), [3]);
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ tiers: ['standard'] }))), [1, 2, 4]);
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ presets: ['default'] }))), [1, 4]);
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ presets: ['7'] }))), [2]);
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ presets: ['7', '8'] }))), [2, 3]);
 });
 
 test('games: by what still needs doing, who is on them, distance and status', () => {
@@ -88,9 +81,9 @@ test('games: search covers teams, place, level, preset and referees, and filters
 });
 
 test('the chips above the list describe each active filter and can be removed one at a time', () => {
-  const f = withF({ dateFrom: '2026-12-05', venues: ['North Park', 'East Field'], ages: ['12'], tiers: ['top'], presets: ['default', '7'], staffing: ['needs', 'center'], referee: '11', maxMiles: '15', days: ['6'] });
-  const chips = F.activeGameFilters(f, { presetName: (id) => ({ 7: 'Base' }[id]), refereeName: (id) => ({ 11: 'Avery' }[id]) });
-  assert.deepEqual(chips.map((c) => c.label), ['From 2026-12-05', 'Sat', 'North Park', 'East Field', 'U12', 'Top league', 'Default preset', 'Base', 'Needs referees', 'Needs a Center', 'Referee: Avery', 'Within 15 miles']);
+  const f = withF({ dateFrom: '2026-12-05', venues: ['North Park', 'East Field'], ages: ['12'], tiers: ['top'], staffing: ['needs', 'center'], referee: '11', maxMiles: '15' });
+  const chips = F.activeGameFilters(f, { refereeName: (id) => ({ 11: 'Avery' }[id]) });
+  assert.deepEqual(chips.map((c) => c.label), ['From 2026-12-05', 'North Park', 'East Field', 'U12', 'Top league', 'Needs referees', 'Needs a Center', 'Referee: Avery', 'Within 15 miles']);
   const less = F.withoutGameFilter(f, 'venues', 'North Park');
   assert.deepEqual(less.venues, ['East Field']);
   assert.deepEqual(f.venues, ['North Park', 'East Field'], 'the original is not changed');

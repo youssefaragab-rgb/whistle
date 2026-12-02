@@ -48,6 +48,15 @@ const ddSearch = ({ name, label, options, values = [], single = false, placehold
     <input class="input dd-search" type="search" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off">
     <p class="caption dd-hint"></p>${options.map(([v, text]) =>
     `<label class="dd-option" hidden><input type="checkbox" name="${esc(name)}" value="${esc(v)}"${values.map(String).includes(String(v)) ? ' checked' : ''}><span class="tick" aria-hidden="true"></span><span>${esc(text)}</span></label>`).join('')}</div></div>`;
+// Tick-able pill buttons (several at once; click one again to untick it), used inside the Games Filters menu.
+const pillChecks = ({ name, legend, options, values = [] }) => `<fieldset class="pills"><legend>${esc(legend)}</legend>${options.map(([v, label]) =>
+  `<label class="pill"><input type="checkbox" name="${esc(name)}" value="${esc(v)}"${values.map(String).includes(String(v)) ? ' checked' : ''}><span>${esc(label)}</span></label>`).join('')}</fieldset>`;
+// The same for a long list: a search box first, and only the matches (and anything ticked) appear as pills.
+const pillSearch = ({ name, legend, options, values = [], single = false, placeholder = 'Search' }) => `<fieldset class="pills pills-search" data-search${single ? ' data-single' : ''}><legend>${esc(legend)}</legend>
+  <input class="input dd-search" type="search" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off">
+  <p class="caption dd-hint"></p>
+  <div class="pill-results">${options.map(([v, text]) =>
+    `<label class="pill" hidden><input type="checkbox" name="${esc(name)}" value="${esc(v)}"${values.map(String).includes(String(v)) ? ' checked' : ''}><span>${esc(text)}</span></label>`).join('')}</div></fieldset>`;
 const ddCustom = ({ label, content, unit = '' }) => `<div class="dd" data-label="${esc(label)}" data-unit="${esc(unit)}">
   <button type="button" class="dd-button" aria-haspopup="true" aria-expanded="false">${esc(label)}${CARET}</button>
   <div class="dd-menu dd-menu-wide" role="group" aria-label="${esc(label)}" hidden>${content}</div></div>`;
@@ -81,7 +90,7 @@ function ddSearchFilter(box) {
   const query = input.value.trim().toLowerCase();
   let found = 0;
   let listed = 0;
-  box.querySelectorAll('.dd-option').forEach((label) => {
+  box.querySelectorAll('.dd-option, .pill').forEach((label) => {
     const ticked = label.querySelector('input').checked;
     const match = Boolean(query) && label.innerText.toLowerCase().includes(query);
     if (match) found += 1;
@@ -118,15 +127,18 @@ document.addEventListener('focusin', (event) => {
 });
 // Runs before the page's own handlers (capture), so they see the final state: a "single" menu ticks one option at a time.
 ['change', 'input'].forEach((type) => document.addEventListener(type, (event) => {
-  const box = event.target.closest && event.target.closest('.dd');
+  const box = event.target.closest && event.target.closest('.dd, [data-search]');
   if (!box) return;
   if (type === 'change' && box.hasAttribute('data-single') && event.target.checked) {
-    box.querySelectorAll('.dd-menu input[type=checkbox]').forEach((other) => { if (other !== event.target) other.checked = false; });
+    box.querySelectorAll('input[type=checkbox]').forEach((other) => { if (other !== event.target) other.checked = false; });
   }
-  ddRefresh(box);
+  if (box.classList.contains('dd')) ddRefresh(box); else ddSearchFilter(box);
 }, true));
 // After a form is reset or its values are set from code, call this to bring every button up to date.
-const ddRefreshAll = (root = document) => root.querySelectorAll('.dd').forEach(ddRefresh);
+const ddRefreshAll = (root = document) => {
+  root.querySelectorAll('.dd').forEach(ddRefresh);
+  root.querySelectorAll('[data-search]:not(.dd)').forEach(ddSearchFilter);
+};
 
 // Search, role and date filters for a referee's own games (Home and Pay). Returns the filter object it keeps up to date.
 function mountMineFilters(container, { status = false } = {}, onChange) {

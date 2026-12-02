@@ -365,7 +365,6 @@ async function openSuggest() {
 
 /* ---------- filters ---------- */
 const chips = () => Filters.activeGameFilters(view.f, {
-  presetName: (id) => (view.presets.find((p) => String(p.id) === String(id)) || {}).name || 'Preset',
   refereeName: (id) => (view.games.flatMap((g) => g.slots).find((s) => s.ref && String(s.ref.id) === String(id)) || { ref: { name: id } }).ref.name,
 });
 
@@ -384,8 +383,8 @@ function clearFilters() {
   render();
 }
 
-// The filter row is built from the games you have, so it only offers venues, ages and referees that exist.
-// Each filter is a small button that opens a menu: click an option to tick it, click it again to untick it.
+// The Filters menu is built from the games you have, so it only offers venues, ages and referees that exist.
+// It is hidden until the Filters button is clicked.
 function renderPanel() {
   const f = view.f;
   const traits = view.games.map(Filters.gameTraits);
@@ -394,23 +393,28 @@ function renderPanel() {
   const genders = ['Boys', 'Girls', 'Coed', 'Not stated'].filter((g) => traits.some((t) => t.gender === g));
   const referees = [...new Map(view.games.flatMap((g) => g.slots).filter((s) => s.ref).map((s) => [s.ref.id, s.ref.name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const field = (name, label, type, value, extra = '') => `<label class="field" for="f-${name}">${label}<input class="input" id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
-  $('#filter-panel').innerHTML = `<form id="filter-form" class="dd-row" novalidate aria-label="Game filters">
-    ${ddCustom({ label: 'Date', content: `<div class="quick-row"><button type="button" class="bubble" data-quick="today">Today</button><button type="button" class="bubble" data-quick="weekend">This weekend</button><button type="button" class="bubble" data-quick="week">Next 7 days</button></div>
-      <div class="two">${field('dateFrom', 'From', 'date', f.dateFrom)}${field('dateTo', 'To', 'date', f.dateTo)}</div>` })}
-    ${dd({ name: 'days', label: 'Day', values: f.days, options: [1, 2, 3, 4, 5, 6, 0].map((d) => [d, Filters.DAYS[d]]) })}
-    ${ddCustom({ label: 'Time', content: `<div class="two">${field('timeFrom', 'Starts after', 'time', f.timeFrom)}${field('timeTo', 'Starts before', 'time', f.timeTo)}</div>` })}
-    ${ddSearch({ name: 'venues', label: 'Location', placeholder: 'Search venues', values: f.venues, options: venues.map((v) => [v, v]) })}
-    ${dd({ name: 'ages', label: 'Age', values: f.ages, options: ages.map((a) => [a === null ? 'none' : a, a === null ? 'No age' : `U${a}`]) })}
-    ${dd({ name: 'genders', label: 'Gender', values: f.genders, options: genders.map((g) => [g, g]) })}
-    ${dd({ name: 'tiers', label: 'League', values: f.tiers, options: [['top', 'Top league'], ['standard', 'Standard level']] })}
-    ${dd({ name: 'presets', label: 'Preset', values: f.presets, options: [['default', 'Default'], ...view.presets.map((p) => [p.id, p.name])] })}
-    ${dd({ name: 'staffing', label: 'Staffing', values: f.staffing, options: [['needs', 'Needs referees'], ['center', 'Needs a Center'], ['assistant', 'Needs an assistant'], ['full', 'Fully staffed'], ['empty', 'No one assigned']] })}
-    ${ddSearch({ name: 'referee', label: 'Referee', single: true, placeholder: 'Search referees', values: f.referee ? [f.referee] : [], options: referees.map(([id, name]) => [id, name]) })}
-    ${ddCustom({ label: 'Distance', unit: ' mi', content: `${field('maxMiles', 'Within this many miles', 'number', f.maxMiles, 'min="0" max="1000" step="1" inputmode="numeric"')}<p class="caption">Games with no distance entered are left out.</p>` })}
+  $('#filter-panel').innerHTML = `<form id="filter-form" novalidate aria-label="Game filters">
+    <div class="filter-head"><h2>Filters</h2><button type="button" class="btn btn-ghost" data-clear-filters>Clear all</button><button type="button" class="btn btn-primary" data-close-filters>Done</button></div>
+    <div class="filter-groups">
+      <div class="filter-group"><strong>Date</strong>
+        <div class="quick-row"><button type="button" class="bubble" data-quick="today">Today</button><button type="button" class="bubble" data-quick="weekend">This weekend</button><button type="button" class="bubble" data-quick="week">Next 7 days</button></div>
+        <div class="two">${field('dateFrom', 'From', 'date', f.dateFrom)}${field('dateTo', 'To', 'date', f.dateTo)}</div></div>
+      <div class="filter-group"><strong>Start time</strong><div class="two">${field('timeFrom', 'After', 'time', f.timeFrom)}${field('timeTo', 'Before', 'time', f.timeTo)}</div></div>
+      ${pillSearch({ name: 'venues', legend: 'Location', placeholder: 'Search venues', values: f.venues, options: venues.map((v) => [v, v]) })}
+      ${pillChecks({ name: 'ages', legend: 'Age', values: f.ages, options: ages.map((a) => [a === null ? 'none' : a, a === null ? 'No age' : `U${a}`]) })}
+      ${pillChecks({ name: 'genders', legend: 'Gender', values: f.genders, options: genders.map((g) => [g, g]) })}
+      ${pillChecks({ name: 'tiers', legend: 'League', values: f.tiers, options: [['top', 'Top league'], ['standard', 'Standard level']] })}
+      ${pillChecks({ name: 'staffing', legend: 'Staffing', values: f.staffing, options: [['needs', 'Needs referees'], ['center', 'Needs a Center'], ['assistant', 'Needs an assistant'], ['full', 'Fully staffed'], ['empty', 'No one assigned']] })}
+      ${pillSearch({ name: 'referee', legend: 'Referee on the game', single: true, placeholder: 'Search referees', values: f.referee ? [f.referee] : [], options: referees.map(([id, name]) => [id, name]) })}
+      <div class="filter-group">${field('maxMiles', 'Within this many miles', 'number', f.maxMiles, 'min="0" max="1000" step="1" inputmode="numeric"')}<p class="caption">Games with no distance entered are left out.</p></div>
+    </div>
   </form>`;
   ddRefreshAll($('#filter-panel'));
   $('#filter-panel').hidden = !view.panelOpen;
 }
+
+const openPanel = () => { view.panelOpen = true; $('#filter-panel').hidden = false; $('#filters-toggle').setAttribute('aria-expanded', 'true'); };
+const closePanel = () => { view.panelOpen = false; $('#filter-panel').hidden = true; $('#filters-toggle').setAttribute('aria-expanded', 'false'); };
 
 // Reads what is ticked or typed in the panel into the filter.
 function readPanel() {
@@ -420,8 +424,8 @@ function readPanel() {
   const one = (name, fallback) => (form.querySelector(`input[name="${name}"]:checked`) || { value: fallback }).value;
   Object.assign(view.f, {
     dateFrom: form.elements.dateFrom.value, dateTo: form.elements.dateTo.value, timeFrom: form.elements.timeFrom.value, timeTo: form.elements.timeTo.value,
-    maxMiles: form.elements.maxMiles.value, days: many('days'), venues: many('venues'), ages: many('ages'), genders: many('genders'), tiers: many('tiers'),
-    presets: many('presets'), staffing: many('staffing'), referee: one('referee', ''),
+    maxMiles: form.elements.maxMiles.value, venues: many('venues'), ages: many('ages'), genders: many('genders'), tiers: many('tiers'),
+    staffing: many('staffing'), referee: one('referee', ''),
   });
 }
 
@@ -443,6 +447,11 @@ function applyQuick(kind) {
   render();
 }
 
+const toggleFocus = () => { const t = $('#filters-toggle'); if (t) t.focus(); };
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && view.panelOpen && !document.querySelector('dialog[open]')) { closePanel(); toggleFocus(); }
+});
+
 function main() {
   $('#search').addEventListener('input', (event) => { view.f.query = event.target.value; render(); });
   const panel = $('#filter-panel');
@@ -458,12 +467,9 @@ function main() {
     const quick = event.target.closest('[data-quick]');
     const remove = event.target.closest('[data-remove-key]');
     const toggle = event.target.closest('#filters-toggle');
-    if (toggle) {
-      view.panelOpen = !view.panelOpen;
-      $('#filter-panel').hidden = !view.panelOpen;
-      toggle.setAttribute('aria-expanded', view.panelOpen);
-      return;
-    }
+    if (toggle) { if (view.panelOpen) closePanel(); else openPanel(); return; }
+    if (event.target.closest('[data-close-filters]')) { closePanel(); toggleFocus(); return; }
+    if (view.panelOpen && !event.target.closest('#filter-panel')) closePanel(); // a click anywhere else closes the menu
     if (quick) { applyQuick(quick.dataset.quick); return; }
     if (remove) { view.f = Filters.withoutGameFilter(view.f, remove.dataset.removeKey, remove.dataset.removeValue); renderPanel(); render(); return; }
     if (event.target.closest('[data-clear-filters]')) { clearFilters(); return; }

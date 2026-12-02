@@ -27,8 +27,10 @@
         <button type="button" class="btn btn-cta" id="new-game" aria-haspopup="dialog">New game</button>
       </header>
       <div class="stats" id="stats"></div>
-      <div class="filters" id="filters" role="group" aria-label="Filter games by slot status"></div>
-      <section id="filter-panel" hidden aria-label="More filters"></section>
+      <div class="filter-wrap">
+        <div class="filters" id="filters" role="group" aria-label="Filter games by slot status"></div>
+        <section class="filter-popover" id="filter-panel" hidden aria-label="Filters"></section>
+      </div>
       <div class="active-filters" id="active-filters"></div>
       <p class="sr-only" id="result-count" role="status"></p>
       <div class="stack" id="games"></div>
