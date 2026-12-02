@@ -53,6 +53,7 @@ function userForSession(db, token, now = Date.now()) {
 const endSession = (db, token) => db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(fingerprint(token));
 const purgeExpired = (db, now = Date.now()) => {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+  db.prepare('DELETE FROM password_resets WHERE expires_at <= ?').run(now);
   db.prepare('DELETE FROM invites WHERE accepted_at IS NULL AND expires_at <= ?').run(now - 30 * 86400000);
 };
 

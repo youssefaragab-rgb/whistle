@@ -551,3 +551,123 @@ test('the email service driver sends the right request and reports failures', as
   assert.throws(() => createMailer({ driver: 'carrier-pigeon' }), /Unknown mail driver/);
   assert.match(offerEmail({ name: 'A', assignorName: 'B', leagueName: 'L', game: { date: '2026-12-05', start_min: 990, home: 'H', away: 'W', venue: 'V', field: '' }, role: 'CR', fee: 85, link: 'x' }).text, /4:30 PM/);
 });
+
+/* ---------- referees page: edit, deactivate, password reset ---------- */
+const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
+const resetToken = (message) => message.text.match(/\/reset\/(\S+)/)[1];
+
+test('an assignor can edit a referee, and only in their own league', async () => {
+  const w = await world();
+  const edited = await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex Morgan', level: 'State', phone: '(916) 555-0100' });
+  assert.equal(edited.status, 200);
+  assert.deepEqual([edited.data.referee.name, edited.data.referee.level, edited.data.referee.phone], ['Alex Morgan', 'State', '(916) 555-0100']);
+  const list = (await w.boss.get('/api/referees')).data.referees;
+  assert.equal(list.find((r) => r.id === w.people.alex).phone, '(916) 555-0100');
+  assert.equal((await w.boss.put(`/api/referees/${w.people.alex}`, { name: '', level: '', phone: '' })).status, 400, 'a name is required');
+  assert.equal((await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex', phone: '<script>' })).status, 400, 'phone numbers are checked');
+  assert.equal((await w.boss.put(`/api/referees/${w.people.assignor}`, { name: 'Boss 2' })).status, 404, 'an assignor is not edited here');
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.put(`/api/referees/${w.people.dana}`, { name: 'Hacked' })).status, 403, 'referees cannot edit anyone');
+
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const zed = admin.createUser(w.db, { leagueId: otherLeague, email: 'zed@example.com', name: 'Zed', role: 'referee', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  assert.equal((await boss2.put(`/api/referees/${w.people.alex}`, { name: 'Hacked' })).status, 404, 'another league cannot edit ours');
+  assert.equal((await w.boss.put(`/api/referees/${zed}`, { name: 'Hacked' })).status, 404, 'we cannot edit theirs');
+  assert.equal((await boss2.post(`/api/referees/${w.people.alex}/deactivate`)).status, 404);
+  assert.equal((await boss2.post(`/api/referees/${w.people.alex}/reset-link`)).status, 404);
+  assert.ok(!(await boss2.get('/api/referees')).data.referees.some((r) => r.id === w.people.alex), 'their list never shows ours');
+  await w.close();
+});
+
+test('deactivating a referee: blocked while they hold games, then signs them out and keeps them from being offered games', async () => {
+  const w = await world();
+  const alex = await w.login('alex@example.com');
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  const refused = await w.boss.post(`/api/referees/${w.people.alex}/deactivate`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error, /1 offered or confirmed game/);
+  assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).holds, 1);
+  await w.boss.post(`/api/slots/${w.slot(0).id}/clear`);
+
+  assert.equal((await w.boss.post(`/api/referees/${w.people.alex}/deactivate`)).status, 200);
+  assert.equal((await alex.get('/api/me')).status, 401, 'their open session is ended');
+  const again = browser(w.base);
+  assert.equal((await again.call('POST', '/api/login', { email: 'alex@example.com', password: PASSWORD })).status, 401, 'they cannot sign in');
+  const candidates = (await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`)).data.candidates;
+  assert.ok(!candidates.some((c) => c.id === w.people.alex), 'not offered games');
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex })).status, 404);
+  assert.equal((await w.boss.post(`/api/referees/${w.people.alex}/reset-link`)).status, 409, 'no reset link for an inactive referee');
+
+  assert.equal((await w.boss.post(`/api/referees/${w.people.alex}/reactivate`)).data.referee.active, true);
+  assert.equal((await w.login('alex@example.com')) !== undefined, true, 'they can sign in again');
+  await w.close();
+});
+
+test('the assignor can send a reset link; it works once, signs old sessions out and expires', async () => {
+  const w = await world();
+  const alex = await w.login('alex@example.com');
+  const sent = await w.boss.post(`/api/referees/${w.people.alex}/reset-link`);
+  assert.equal(sent.status, 200);
+  assert.equal(sent.data.emailSent, false, 'the test mailer does not deliver, so the link is shown to the assignor');
+  assert.match(sent.data.devLink, /^http:\/\/test\/reset\//);
+  const message = w.sent.at(-1);
+  assert.equal(message.to, 'alex@example.com');
+  const token = resetToken(message);
+  assert.equal(sent.data.devLink, `http://test/reset/${token}`);
+
+  const anon = api(browser(w.base));
+  assert.equal((await anon.get(`/api/password-reset/${token}`)).data.email, 'alex@example.com');
+  assert.equal((await anon.post(`/api/password-reset/${token}`, { password: 'short' })).status, 400, 'weak passwords are refused');
+  assert.equal((await anon.post(`/api/password-reset/${token}`, { password: 'a brand new password' })).status, 200);
+  assert.equal((await anon.post(`/api/password-reset/${token}`, { password: 'another new password' })).status, 404, 'a link works once');
+  assert.equal((await alex.get('/api/me')).status, 401, 'old sessions are signed out');
+  const old = browser(w.base);
+  assert.equal((await old.call('POST', '/api/login', { email: 'alex@example.com', password: PASSWORD })).status, 401, 'the old password stops working');
+  assert.equal((await old.call('POST', '/api/login', { email: 'alex@example.com', password: 'a brand new password' })).status, 200);
+
+  await w.boss.post(`/api/referees/${w.people.dana}/reset-link`);
+  const late = resetToken(w.sent.at(-1));
+  w.clock.t += 61 * 60000;
+  assert.equal((await anon.get(`/api/password-reset/${late}`)).status, 404, 'links expire after an hour');
+  assert.equal((await anon.get('/api/password-reset/not-a-real-token')).status, 404);
+  assert.equal((await w.boss.post(`/api/referees/${w.people.dana}/reset-link`)).status, 200);
+  assert.notEqual(resetToken(w.sent.at(-1)), late, 'a new link replaces the old one');
+  assert.equal((await anon.get(`/api/password-reset/${late}`)).status, 404);
+  await w.close();
+});
+
+test('forgot password: same answer for everyone, email only to active accounts, and it is rate limited', async () => {
+  const w = await world();
+  const anon = api(browser(w.base));
+  const known = await anon.post('/api/password-reset', { email: 'dana@example.com' });
+  const unknown = await anon.post('/api/password-reset', { email: 'nobody@example.com' });
+  assert.deepEqual([known.status, known.data], [unknown.status, unknown.data], 'no hint about who has an account');
+  assert.ok(!JSON.stringify(known.data).includes('reset/'), 'the link is never in the answer');
+  await tick();
+  assert.deepEqual(w.sent.map((m) => m.to), ['dana@example.com'], 'only the real account is emailed');
+  assert.match(w.sent[0].subject, /Reset your Whistle password/);
+
+  await w.boss.post(`/api/referees/${w.people.alex}/deactivate`);
+  const before = w.sent.length;
+  await anon.post('/api/password-reset', { email: 'alex@example.com' });
+  await tick();
+  assert.equal(w.sent.length, before, 'inactive accounts get nothing');
+
+  assert.equal((await anon.post('/api/password-reset', { email: 'dana@example.com' })).status, 200);
+  assert.equal((await anon.post('/api/password-reset', { email: 'dana@example.com' })).status, 200);
+  assert.equal((await anon.post('/api/password-reset', { email: 'dana@example.com' })).status, 429, 'at most 3 per hour for one email');
+  const bad = await anon.post('/api/password-reset', { email: 'not an email' });
+  assert.equal(bad.status, 400);
+  await w.close();
+});
+
+test('the forgot and reset pages are reachable when signed out', async () => {
+  const w = await world();
+  const anon = browser(w.base);
+  assert.equal((await anon.call('GET', '/forgot')).status, 200);
+  assert.equal((await anon.call('GET', '/reset/abc_DEF-123')).status, 200);
+  assert.equal((await anon.call('GET', '/reset/has%20space')).status, 404);
+  await w.close();
+});

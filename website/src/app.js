@@ -13,6 +13,7 @@ const PAGES = {
   '/availability': { file: 'availability.html', role: 'referee' },
   '/pay': { file: 'pay.html', role: 'referee' },
   '/login': { file: 'login.html', role: null },
+  '/forgot': { file: 'forgot.html', role: null },
   '/logos': { file: 'logos.html', role: null },
 };
 const homeFor = (user) => (user.role === 'assignor' ? '/' : '/home');
@@ -30,7 +31,8 @@ function createApp({ db, config, mail, now }) {
 
     const user = auth.userForSession(db, auth.parseCookies(req.headers.cookie)[auth.SESSION_COOKIE], now ? now() : Date.now());
     const invite = url.pathname.match(/^\/invite\/[A-Za-z0-9_-]+$/);
-    const page = invite ? { file: 'invite.html', role: null } : PAGES[url.pathname];
+    const reset = url.pathname.match(/^\/reset\/[A-Za-z0-9_-]+$/);
+    const page = invite ? { file: 'invite.html', role: null } : reset ? { file: 'reset.html', role: null } : PAGES[url.pathname];
 
     if (page) {
       // Signed-out visitors go to the login page; each role is kept to its own pages.

@@ -83,6 +83,15 @@ const MIGRATIONS = [
    ALTER TABLE leagues ADD COLUMN fee_ar2 INTEGER NOT NULL DEFAULT 70;
    ALTER TABLE slots ADD COLUMN fee INTEGER;
    ALTER TABLE slots ADD COLUMN undo_fee INTEGER;`,
+  // 4: referee phone number, and password reset links (only a fingerprint of each link is stored, like invitations)
+  `ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';
+   CREATE TABLE password_resets (
+     id INTEGER PRIMARY KEY,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     token_hash TEXT NOT NULL UNIQUE,
+     expires_at INTEGER NOT NULL,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
 ];
 
 function open(file) {

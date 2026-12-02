@@ -4,7 +4,7 @@ const auth = require('./auth');
 const rules = require('./rules');
 const { HttpError, sendJson, readJson } = require('./http');
 const { transaction } = require('./db');
-const { inviteEmail, offerEmail } = require('./mail');
+const { inviteEmail, offerEmail, resetEmail } = require('./mail');
 
 const INVITE_DAYS = 7;
 const UNDO_SECONDS = 60;
@@ -14,6 +14,8 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   const loginLimiter = auth.createLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
   const loginIpLimiter = auth.createLimiter({ limit: 40, windowMs: 15 * 60 * 1000 });
   const inviteLimiter = auth.createLimiter({ limit: 30, windowMs: 15 * 60 * 1000 });
+  const resetLimiter = auth.createLimiter({ limit: 20, windowMs: 15 * 60 * 1000 });
+  const resetEmailLimiter = auth.createLimiter({ limit: 3, windowMs: 60 * 60 * 1000 });
   const routes = [];
 
   function route(method, pattern, access, handler) {
@@ -213,9 +215,114 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     return { status: 201, data: { user: { id: userId, name, email: invite.email, role: invite.role, league: invite.league_name } } };
   });
 
+  /* ---------- password reset ---------- */
+  // A reset link works once, for an hour. Only its fingerprint is stored.
+  const RESET_MINUTES = 60;
+  async function issueReset(person) {
+    const token = auth.newToken();
+    transaction(db, () => {
+      db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(person.id);
+      db.prepare('INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
+        .run(person.id, auth.fingerprint(token), now() + RESET_MINUTES * 60000);
+    });
+    const link = `${config.baseUrl}/reset/${token}`;
+    let delivered = false;
+    try {
+      await mail.send({ to: person.email, ...resetEmail({ name: person.name, link }) });
+      delivered = mail.delivers;
+    } catch (error) {
+      console.error(`[mail] could not send a password reset: ${error.message}`);
+    }
+    return { delivered, link };
+  }
+
+  // "Forgot password" from the sign-in page. The answer is always the same, so it never reveals who has an account.
+  route('POST', '/api/password-reset', 'none', async ({ body, ip }) => {
+    const address = email(body.email);
+    const wait = Math.max(resetLimiter.hit(`ip|${ip}`, now()), resetEmailLimiter.hit(address, now()));
+    if (wait) throw new HttpError(429, `Too many tries. Wait ${Math.ceil(wait / 60)} minute${wait > 60 ? 's' : ''} and try again.`);
+    const person = db.prepare('SELECT id, name, email FROM users WHERE email = ? AND active = 1').get(address);
+    if (person) issueReset(person).catch((error) => console.error(`[mail] reset failed: ${error.message}`));
+    return { ok: true };
+  });
+
+  const pendingReset = (token) => db.prepare(`SELECT r.id, r.user_id, u.email FROM password_resets r JOIN users u ON u.id = r.user_id
+    WHERE r.token_hash = ? AND r.expires_at > ? AND u.active = 1`).get(auth.fingerprint(token), now());
+
+  route('GET', '/api/password-reset/:token', 'none', async ({ params, ip }) => {
+    if (inviteLimiter.hit(ip, now())) throw new HttpError(429, 'Too many tries. Wait a few minutes.');
+    const reset = pendingReset(params.token);
+    if (!reset) throw new HttpError(404, 'This link is not valid or has expired.');
+    return { email: reset.email };
+  });
+
+  route('POST', '/api/password-reset/:token', 'none', async ({ params, body, ip }) => {
+    if (inviteLimiter.hit(ip, now())) throw new HttpError(429, 'Too many tries. Wait a few minutes.');
+    const reset = pendingReset(params.token);
+    if (!reset) throw new HttpError(404, 'This link is not valid or has expired.');
+    const problem = auth.checkPassword(body.password, reset.email);
+    if (problem) throw new HttpError(400, problem);
+    transaction(db, () => {
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(auth.hashPassword(body.password), reset.user_id);
+      db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(reset.user_id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(reset.user_id); // anyone signed in with the old password is signed out
+    });
+    return { ok: true };
+  });
+
+  /* ---------- referees (assignor) ---------- */
+  const refereeInLeague = (refId, leagueId) => {
+    const person = db.prepare(`SELECT id, name, email, level, phone, active FROM users WHERE id = ? AND league_id = ? AND role = 'referee'`).get(id(refId), leagueId);
+    if (!person) throw new HttpError(404, 'That referee was not found.');
+    return person;
+  };
+  const refereeView = (person) => ({
+    id: person.id, name: person.name, email: person.email, level: person.level, phone: person.phone, active: Boolean(person.active),
+    holds: db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status <> 'open'`).get(person.id).n,
+  });
+
+  route('PUT', '/api/referees/:id', 'assignor', async ({ params, body, user }) => {
+    const person = refereeInLeague(params.id, user.league_id);
+    const name = text(body.name, 'Name', { max: 80 });
+    const level = text(body.level, 'Level', { max: 40, optional: true });
+    const phone = text(body.phone, 'Phone', { max: 30, optional: true });
+    if (!/^[0-9+().\-\s]*$/.test(phone)) throw new HttpError(400, 'A phone number can only have digits, spaces and + ( ) - .');
+    db.prepare('UPDATE users SET name = ?, level = ?, phone = ? WHERE id = ?').run(name, level, phone, person.id);
+    return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
+  });
+
+  // Deactivating keeps the person and their history but stops them signing in or being offered games.
+  route('POST', '/api/referees/:id/deactivate', 'assignor', async ({ params, user }) => {
+    const person = refereeInLeague(params.id, user.league_id);
+    const held = db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status <> 'open'`).get(person.id).n;
+    if (held) {
+      throw new HttpError(409, `${person.name} still has ${held} offered or confirmed game${held === 1 ? '' : 's'}. Take ${held === 1 ? 'it' : 'them'} off them first (Games page), then deactivate.`);
+    }
+    transaction(db, () => {
+      db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(person.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(person.id);
+      db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(person.id);
+    });
+    return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
+  });
+
+  route('POST', '/api/referees/:id/reactivate', 'assignor', async ({ params, user }) => {
+    const person = refereeInLeague(params.id, user.league_id);
+    db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(person.id);
+    return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
+  });
+
+  // The assignor can send a referee a password reset link (emailed, or shown to pass on by hand if email is not connected).
+  route('POST', '/api/referees/:id/reset-link', 'assignor', async ({ params, user }) => {
+    const person = refereeInLeague(params.id, user.league_id);
+    if (!person.active) throw new HttpError(409, `${person.name} is inactive. Reactivate them first.`);
+    const result = await issueReset(person);
+    return { emailSent: result.delivered, ...(result.delivered ? {} : { devLink: result.link }) };
+  });
+
   route('GET', '/api/referees', 'assignor', async ({ user }) => ({
-    referees: db.prepare(`SELECT id, name, email, level, active FROM users WHERE league_id = ? AND role = 'referee' ORDER BY name`).all(user.league_id)
-      .map((r) => ({ ...r, active: Boolean(r.active) })),
+    referees: db.prepare(`SELECT id, name, email, level, phone, active FROM users WHERE league_id = ? AND role = 'referee' ORDER BY active DESC, name`).all(user.league_id)
+      .map(refereeView),
     invites: db.prepare(`SELECT id, name, email, role, expires_at AS expiresAt FROM invites
       WHERE league_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id DESC`).all(user.league_id, now()),
   }));
@@ -378,7 +485,7 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     }
   }
 
-  return { handle, sweep: () => { auth.purgeExpired(db, now()); loginLimiter.sweep(now()); loginIpLimiter.sweep(now()); inviteLimiter.sweep(now()); } };
+  return { handle, sweep: () => { auth.purgeExpired(db, now()); loginLimiter.sweep(now()); loginIpLimiter.sweep(now()); inviteLimiter.sweep(now()); resetLimiter.sweep(now()); resetEmailLimiter.sweep(now()); } };
 }
 
 module.exports = { createApi };

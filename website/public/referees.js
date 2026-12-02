@@ -1,4 +1,5 @@
-// Assignor: Referees page. See who is in the league and invite new referees by email.
+// Assignor: Referees page. See who is in the league, invite referees by email, edit their details,
+// send a password reset link, and deactivate or reactivate them.
 let data = { referees: [], invites: [] };
 
 async function load() {
@@ -12,9 +13,11 @@ function render() {
   const { referees, invites } = data;
   $('#people').innerHTML = referees.length
     ? `<div class="card table-wrap"><table><caption class="sr-only">Referees in your league</caption>
-        <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Level</th><th scope="col">Status</th></tr></thead>
-        <tbody>${referees.map((r) => `<tr><th scope="row">${esc(r.name)}</th><td class="wrap">${esc(r.email)}</td><td>${esc(r.level || '—')}</td>
-          <td><span class="chip ${r.active ? 'chip-confirmed' : 'chip-open'}">${icon(r.active ? 'check' : 'plus')}${r.active ? 'Active' : 'Inactive'}</span></td></tr>`).join('')}</tbody></table></div>`
+        <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Level</th><th scope="col">Games</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>${referees.map((r) => `<tr><th scope="row">${esc(r.name)}</th><td class="wrap">${esc(r.email)}</td><td>${esc(r.phone || '—')}</td><td>${esc(r.level || '—')}</td>
+          <td>${r.holds}</td>
+          <td><span class="chip ${r.active ? 'chip-confirmed' : 'chip-open'}">${icon(r.active ? 'check' : 'plus')}${r.active ? 'Active' : 'Inactive'}</span></td>
+          <td class="right"><button type="button" class="btn btn-secondary" data-manage="${r.id}" aria-label="Manage ${esc(r.name)}">Manage</button></td></tr>`).join('')}</tbody></table></div>`
     : '<div class="card empty"><h2>No referees yet</h2><p class="muted">Invite your first referee by email. They create their own account from the link.</p></div>';
 
   $('#invites').innerHTML = invites.length
@@ -49,7 +52,71 @@ function showResult(result, name) {
   });
 }
 
+// The side sheet for one referee: edit details, send a reset link, deactivate or reactivate.
+function manage(id) {
+  const person = data.referees.find((r) => r.id === id);
+  const sheet = openSheet(person.name, person.email, `
+    <form class="stack" id="edit-form" novalidate>
+      <label class="field" for="edit-name">Name<input class="input" id="edit-name" name="name" type="text" maxlength="80" value="${esc(person.name)}" autocomplete="off"></label>
+      <label class="field" for="edit-level">Level<input class="input" id="edit-level" name="level" type="text" maxlength="40" value="${esc(person.level)}" autocomplete="off"></label>
+      <label class="field" for="edit-phone">Phone<input class="input" id="edit-phone" name="phone" type="tel" maxlength="30" value="${esc(person.phone)}" autocomplete="off"></label>
+      <p class="error" id="edit-error" role="alert"></p>
+      <button type="submit" class="btn btn-cta">Save changes</button>
+    </form>
+    <div class="stack" id="sheet-result" aria-live="polite"></div>
+    <div class="stack">
+      <h3>Password</h3>
+      <p class="muted">${person.active ? 'Send them a link to choose a new password. It works once, for an hour.' : 'Reactivate this referee before sending a password link.'}</p>
+      <button type="button" class="btn btn-secondary" id="send-reset"${person.active ? '' : ' disabled'}>${icon('mail')}Send reset link</button>
+    </div>
+    <div class="stack">
+      <h3>${person.active ? 'Deactivate' : 'Reactivate'}</h3>
+      <p class="muted">${person.active
+        ? `They will not be able to sign in or be offered games. Their history stays.${person.holds ? ` They still hold ${person.holds} offered or confirmed game${person.holds === 1 ? '' : 's'}, so take ${person.holds === 1 ? 'it' : 'them'} off first.` : ''}`
+        : 'They will be able to sign in and be offered games again.'}</p>
+      <button type="button" class="btn btn-secondary" id="toggle-active">${person.active ? 'Deactivate referee' : 'Reactivate referee'}</button>
+    </div>`);
+  const form = $('#edit-form', sheet);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const name = form.elements.name.value.trim();
+    if (!name) { $('#edit-error', sheet).textContent = 'Enter a name.'; return form.elements.name.focus(); }
+    $('#edit-error', sheet).textContent = '';
+    await busy($('[type=submit]', form), async () => {
+      try {
+        await api.put(`/api/referees/${id}`, { name, level: form.elements.level.value.trim(), phone: form.elements.phone.value.trim() });
+        sheet.close();
+        await load();
+        toast(`Saved ${name}.`);
+      } catch (error) { $('#edit-error', sheet).textContent = error.message; }
+    });
+  });
+  $('#send-reset', sheet).addEventListener('click', (event) => busy(event.currentTarget, async () => {
+    try {
+      const result = await api.post(`/api/referees/${id}/reset-link`);
+      $('#sheet-result', sheet).innerHTML = result.emailSent
+        ? `<div class="card note" role="status">${icon('mail')}<p>We emailed a reset link to ${esc(person.name)}.</p></div>`
+        : `<div class="card note" role="status">${icon('mail')}<div class="stack"><p><strong>Email sending is not connected yet.</strong> Copy this link and send it to ${esc(person.name)} yourself. It works once, for an hour.</p>
+            <div class="row"><input class="input link" aria-label="Password reset link" readonly value="${esc(result.devLink)}"></div></div></div>`;
+    } catch (error) { fail(error); }
+  }));
+  $('#toggle-active', sheet).addEventListener('click', (event) => busy(event.currentTarget, async () => {
+    if (person.active && !confirm(`Deactivate ${person.name}? They will be signed out and cannot sign in until you reactivate them.`)) return;
+    try {
+      await api.post(`/api/referees/${id}/${person.active ? 'deactivate' : 'reactivate'}`);
+      sheet.close();
+      await load();
+      toast(`${person.name} is now ${person.active ? 'inactive' : 'active'}.`);
+    } catch (error) { fail(error); }
+  }));
+}
+
 function main() {
+  $('#people').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-manage]');
+    if (button) manage(Number(button.dataset.manage));
+  });
+
   $('#invite-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;

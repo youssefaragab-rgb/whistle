@@ -59,6 +59,14 @@ function inviteEmail({ name, inviterName, leagueName, link, role }) {
   };
 }
 
+function resetEmail({ name, link }) {
+  return {
+    subject: 'Reset your Whistle password',
+    text: `Hi ${oneLine(name)},\n\nUse this link to choose a new Whistle password (it works once, for 1 hour):\n${link}\n\n`
+      + `If you did not ask for this, ignore this email. Your password has not changed.\n`,
+  };
+}
+
 const clock = (m) => `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`;
 
 function offerEmail({ name, assignorName, leagueName, game, role, fee, link }) {
@@ -72,4 +80,4 @@ function offerEmail({ name, assignorName, leagueName, game, role, fee, link }) {
   };
 }
 
-module.exports = { createMailer, inviteEmail, offerEmail };
+module.exports = { createMailer, inviteEmail, offerEmail, resetEmail };

@@ -29,6 +29,8 @@
 - Only the Whistle team can create assignors or move assignorship (`cli.js`). Customers cannot do it from the site, for security.
 - Email sending is built (Resend driver) and turns on with three settings. Invitations and game offers are emailed. See "Email setup" below.
 
+- Referees page (Phase 2, step 1): the assignor can edit a referee's name, level and phone, deactivate or reactivate them (blocked while they hold offered or confirmed games), and send a password reset link. Anyone can use "Forgot your password?" on the sign-in page. Reset links work once, for an hour.
+
 **Email setup (what is still needed from the owner)**
 
 1. A Resend account (or another provider; the driver is one small file) and an API key
@@ -41,7 +43,6 @@
 
 - Until the email settings above are filled in, email is not delivered. Messages are saved to `data/outbox.jsonl` and the assignor is shown the invitation link to send by hand.
 - Backups are on the same disk as the database. Add an off-computer copy before going live.
-- No password reset yet. No way to deactivate a referee from the site yet.
 - Pay page shows only fees for confirmed games. Real pay tracking is Phase 2.
 - The first assignor of a league is created from the command line.
 
