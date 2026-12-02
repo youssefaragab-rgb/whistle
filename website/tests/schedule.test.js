@@ -78,4 +78,5 @@ test('the sample file that ships with the site imports cleanly', () => {
   assert.equal(rows.length, 8);
   assert.ok(rows.every((r) => r.error === ''), 'no problems in the sample');
   assert.equal(rows[6].game.home, 'Harbor FC "Blue"', 'quotes inside a name survive');
+  assert.deepEqual(rows.map((r) => r.game.preset), ['Base', 'Base', 'High Level', 'High Level', 'Base', '', 'High Level', 'High Level'], 'the sample shows the Preset column');
 });

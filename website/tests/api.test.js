@@ -1352,6 +1352,25 @@ test('a preset in use cannot be deleted, and the import can name a preset', asyn
   await w.close();
 });
 
+test('the sample schedule file imports with presets named Base and High Level, and says what is missing without them', async () => {
+  const w = await world();
+  const fs = require('node:fs');
+  const sample = fs.readFileSync(path.join(__dirname, '..', 'public', 'sample-schedule.csv'), 'utf8');
+  const without = (await w.boss.post('/api/games/import/preview', { csv: sample })).data;
+  assert.deepEqual(without.summary, { ok: 1, duplicates: 0, errors: 7 }, 'only the row with no preset imports until the presets exist');
+  assert.match(without.rows[0].error, /no preset called "Base".*Settings/);
+
+  await makePreset(w, { name: 'Base', gameLength: 80, fees: { CR: 60, AR1: 45, AR2: 45 } });
+  await makePreset(w, { name: 'High Level', gameLength: 100, fees: { CR: 110, AR1: 80, AR2: 80 } });
+  const done = await w.boss.post('/api/games/import', { csv: sample });
+  assert.equal(done.data.imported, 8);
+  const games = (await w.boss.get('/api/games')).data.games;
+  const high = games.find((g) => g.home === 'Riverbend Rovers' && g.away === 'Harbor FC');
+  assert.deepEqual([high.preset.name, high.length, high.slots[0].fee], ['High Level', 100, 110]);
+  assert.equal(games.find((g) => g.away === 'Cedar Hill FC' && g.home === 'Summit Strikers').preset, null, 'the blank row uses the league default');
+  await w.close();
+});
+
 test('a referee\'s license level is one of the US Soccer levels, and the US Soccer ID can be marked checked', async () => {
   const w = await world();
   const put = (body) => w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', ...body });

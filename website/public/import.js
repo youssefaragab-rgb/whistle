@@ -15,7 +15,7 @@ function review({ rows, summary }) {
         const chip = r.status === 'ok' ? `<span class="chip chip-confirmed">${icon('check')}Will add</span>`
           : `<span class="chip ${r.status === 'error' ? 'chip-conflict' : 'chip-open'}">${icon(r.status === 'error' ? 'warn' : 'plus')}${r.status === 'error' ? 'Problem' : 'Skipped'}</span><div class="caption">${esc(r.error)}</div>`;
         return `<tr><td>${r.line}</td><td>${g.date ? esc(dayText(g.date)) : '—'}</td><td>${g.start >= 0 ? clock(g.start) : '—'}</td>
-          <td>${esc(`${g.home || '?'} vs ${g.away || '?'}`)}<div class="caption">${esc(g.level)}</div></td>
+          <td>${esc(`${g.home || '?'} vs ${g.away || '?'}`)}<div class="caption">${esc([g.level, g.preset].filter(Boolean).join(' · '))}</div></td>
           <td>${esc([g.venue, g.field].filter(Boolean).join(', ') || '—')}</td><td>${chip}</td></tr>`;
       }).join('')}</tbody></table></div>
     <div class="row">

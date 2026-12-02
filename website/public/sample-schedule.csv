@@ -1,9 +1,9 @@
-Date,Time,Home team,Away team,Venue,Field,Age group,Miles
-12/5/2026,9:00 AM,Riverbend Rovers,Oakdale United,Lakeside Park,Field 1,U12 Boys,8
-12/5/2026,10:30 AM,Harbor FC,Summit Strikers,Lakeside Park,Field 2,U14 Girls,8
-12/5/2026,12:00 PM,Maple City SC,Cedar Hill FC,Northgate Fields,Field 4,U16 Boys,14
-12/5/2026,4:30 PM,Riverbend Rovers,Harbor FC,Northgate Fields,Field 3,U19 Boys,14
-12/6/2026,9:00 AM,Oakdale United,Maple City SC,Lakeside Park,Field 1,U12 Girls,8
-12/6/2026,11:00 AM,Summit Strikers,Cedar Hill FC,Eastside Complex,Field 2,U14 Boys,21
-12/6/2026,1:30 PM,"Harbor FC ""Blue""",Riverbend Rovers,Eastside Complex,Field 1,U16 Girls,21
-12/12/2026,3:00 PM,Cedar Hill FC,Oakdale United,Northgate Fields,Field 2,U19 Girls,14
+Date,Time,Home team,Away team,Venue,Field,Age group,Miles,Preset
+12/5/2026,9:00 AM,Riverbend Rovers,Oakdale United,Lakeside Park,Field 1,U12 Boys,8,Base
+12/5/2026,10:30 AM,Harbor FC,Summit Strikers,Lakeside Park,Field 2,U14 Girls,8,Base
+12/5/2026,12:00 PM,Maple City SC,Cedar Hill FC,Northgate Fields,Field 4,U16 Boys,14,High Level
+12/5/2026,4:30 PM,Riverbend Rovers,Harbor FC,Northgate Fields,Field 3,U19 Boys,14,High Level
+12/6/2026,9:00 AM,Oakdale United,Maple City SC,Lakeside Park,Field 1,U12 Girls,8,Base
+12/6/2026,11:00 AM,Summit Strikers,Cedar Hill FC,Eastside Complex,Field 2,U14 Boys,21,
+12/6/2026,1:30 PM,"Harbor FC ""Blue""",Riverbend Rovers,Eastside Complex,Field 1,U16 Girls,21,High Level
+12/12/2026,3:00 PM,Cedar Hill FC,Oakdale United,Northgate Fields,Field 2,U19 Girls,14,High Level
