@@ -6,6 +6,7 @@ const { open } = require('./src/db');
 const admin = require('./src/admin');
 const { backup } = require('./src/backup');
 const { createMailer } = require('./src/mail');
+const testdata = require('./src/testdata');
 
 const HELP = `Whistle admin commands
 
@@ -27,6 +28,13 @@ const HELP = `Whistle admin commands
 
   node website/cli.js list
       Shows each league with its people and games.
+
+  node website/cli.js add-test-data [league number]
+      Adds made-up referees (rated 100 to 400) and two weekends of games to a league, for trying Whistle out.
+      Saves a backup first. Test referees use @test.whistle.invalid emails and games use "Test ..." venues.
+
+  node website/cli.js remove-test-data [league number]
+      Removes exactly what add-test-data added, and nothing else. Saves a backup first.
 
   node website/cli.js demo
       Fills an EMPTY database with a demo league and sample accounts. For testing only.
@@ -100,6 +108,18 @@ try {
     for (const league of db.prepare('SELECT * FROM leagues ORDER BY id').all()) {
       const count = (sql) => db.prepare(sql).get(league.id).n;
       console.log(`${league.id}. ${league.name}: ${count(`SELECT COUNT(*) n FROM users WHERE league_id = ? AND role = 'assignor'`)} assignors, ${count(`SELECT COUNT(*) n FROM users WHERE league_id = ? AND role = 'referee'`)} referees, ${count('SELECT COUNT(*) n FROM games WHERE league_id = ?')} games`);
+    }
+  } else if (command === 'add-test-data' || command === 'remove-test-data') {
+    const leagueId = Number(args[0] || 1);
+    if (config.production) throw new Error('Test data is for testing only and will not run in production.');
+    if (!db.prepare('SELECT 1 FROM leagues WHERE id = ?').get(leagueId)) throw new Error('There is no league with that number. Run "list" to see them.');
+    console.log(`Backup saved first: ${backup(db, config.dataDir)}`);
+    if (command === 'add-test-data') {
+      const made = testdata.addTestData(db, leagueId);
+      console.log(`Added ${made.referees} test referees and ${made.games} games to league ${leagueId}.\nTest referees sign in with their @${testdata.TEST_DOMAIN} email; the shared password is TEST_PASSWORD in website/src/testdata.js.\nRemove it all with: node website/cli.js remove-test-data ${leagueId}`);
+    } else {
+      const gone = testdata.removeTestData(db, leagueId);
+      console.log(`Removed ${gone.referees} test referees and ${gone.games} test games from league ${leagueId}.`);
     }
   } else if (command === 'demo') {
     demo();

@@ -1,0 +1,116 @@
+// Made-up referees and games, for trying Whistle out. Everything here is easy to recognise and easy to remove:
+//   referees use an @test.whistle.invalid email (".invalid" can never receive mail, so nothing is ever delivered to them)
+//   games are played at venues whose names start with "Test "
+// Run from the command line:  node website/cli.js add-test-data  /  remove-test-data
+const auth = require('./auth');
+const { transaction } = require('./db');
+
+const TEST_DOMAIN = 'test.whistle.invalid';
+// A shared password for the made-up referees, so the referee side can be tried too. It only works for these made-up accounts.
+const TEST_PASSWORD = 'whistle-test-1';
+
+// name, rating, phone, address (all invented)
+const REFEREES = [
+  ['Avery Stone', 100], ['Blake Rivera', 100], ['Cameron Hayes', 100],
+  ['Dana Whitfield', 150], ['Eli Navarro', 150], ['Faith Okafor', 150],
+  ['Gabe Lindqvist', 200], ['Hana Park', 200], ['Isaac Moreau', 200],
+  ['Jules Abbott', 250], ['Kai Tanaka', 250], ['Lena Ortiz', 250],
+  ['Milo Carter', 300], ['Nora Quinn', 300],
+  ['Owen Patel', 350], ['Piper Dunn', 350],
+  ['Quinn Alvarez', 400], ['Riley Chen', 400], ['Sam Whitaker', 400],
+];
+const STREETS = ['Maple Ave', 'Oak Street', 'Cedar Lane', 'Pine Court', 'River Road', 'Hillcrest Dr', 'Lakeview Blvd'];
+const CITIES = ['Sacramento', 'Elk Grove', 'Roseville', 'Folsom', 'Davis'];
+
+const emailFor = (name) => `${name.toLowerCase().replace(/[^a-z]+/g, '.')}@${TEST_DOMAIN}`;
+
+const pad = (n) => String(n).padStart(2, '0');
+const dateText = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+// The Saturday on or after tomorrow, then the Sunday, then the same again a week later.
+function weekendDates(today) {
+  const first = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  first.setDate(first.getDate() + ((6 - first.getDay() + 7) % 7));
+  const at = (days) => dateText(new Date(first.getFullYear(), first.getMonth(), first.getDate() + days));
+  return { sat1: at(0), sun1: at(1), sat2: at(7), sun2: at(8) };
+}
+
+const CLUBS = ['Lakeview Lions', 'Harbor Hawks', 'Summit Stars', 'Cedar Wolves', 'Oakridge Owls', 'Maple Rapids', 'Riverside Rays', 'Pine Valley FC', 'Granite Bay SC', 'Eastside Comets'];
+// day, minutes after midnight, level, venue, field
+const SCHEDULE = [
+  ['sat1', 480, 'U10 Boys', 'Test Fields North', 'Field 1'], ['sat1', 570, 'U12 Girls', 'Test Fields North', 'Field 2'],
+  ['sat1', 660, 'U14 Boys', 'Test Fields North', 'Field 3'], ['sat1', 750, 'U15 Girls', 'Test Fields South', 'Field 1'],
+  ['sat1', 840, 'U16 Boys', 'Test Fields South', 'Field 2'], ['sat1', 930, 'U17 ECNL', 'Test Park East', 'Main Field'],
+  ['sat1', 1020, 'U19 ECNL-RL', 'Test Park East', 'Main Field'], ['sun1', 540, 'U12 Boys', 'Test Fields North', 'Field 1'],
+  ['sun1', 630, 'U13 MLS Next', 'Test Park East', 'Main Field'], ['sun1', 720, 'U14 Girls', 'Test Fields South', 'Field 3'],
+  ['sun1', 810, 'U15 Boys', 'Test Fields South', 'Field 1'], ['sun1', 900, 'U19 Girls', 'Test Fields North', 'Field 2'],
+  ['sat2', 480, 'U10 Girls', 'Test Fields North', 'Field 1'], ['sat2', 570, 'U12 Boys', 'Test Fields North', 'Field 3'],
+  ['sat2', 660, 'U14 Boys', 'Test Fields South', 'Field 2'], ['sat2', 750, 'U16 Girls', 'Test Fields South', 'Field 1'],
+  ['sat2', 840, 'U17 Boys', 'Test Fields North', 'Field 2'], ['sat2', 930, 'U19 N1', 'Test Park East', 'Main Field'],
+  ['sun2', 540, 'U11 Boys', 'Test Fields South', 'Field 2'], ['sun2', 630, 'U13 Girls', 'Test Fields North', 'Field 1'],
+  ['sun2', 720, 'U15 Boys', 'Test Fields South', 'Field 3'], ['sun2', 810, 'U17 ECNL', 'Test Park East', 'Main Field'],
+  ['sun2', 900, 'U18 Girls', 'Test Fields North', 'Field 3'],
+];
+
+const hasTestData = (db, leagueId) => Boolean(db.prepare('SELECT 1 FROM users WHERE league_id = ? AND email LIKE ?').get(leagueId, `%@${TEST_DOMAIN}`));
+
+function addTestData(db, leagueId, { today = new Date() } = {}) {
+  const league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(leagueId);
+  if (!league) throw new Error('There is no league with that number. Run "list" to see them.');
+  if (hasTestData(db, leagueId)) throw new Error('This league already has test data. Run remove-test-data first if you want a fresh set.');
+  const dates = weekendDates(today);
+  const fees = { CR: league.fee_cr, AR1: league.fee_ar1, AR2: league.fee_ar2 };
+
+  return transaction(db, () => {
+    const hash = auth.hashPassword(TEST_PASSWORD); // one hash is reused, which is fine for made-up accounts
+    const ids = REFEREES.map(([name, rating], i) => Number(db.prepare(
+      'INSERT INTO users (league_id, email, name, role, level, phone, address, rating, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(leagueId, emailFor(name), name, 'referee', '', `(916) 555-01${pad(i)}`, `${100 + i * 37} ${STREETS[i % STREETS.length]}, ${CITIES[i % CITIES.length]}, CA`, rating, hash).lastInsertRowid));
+    const byName = Object.fromEntries(REFEREES.map(([name], i) => [name, ids[i]]));
+
+    const games = SCHEDULE.map(([day, start, level, venue, field], i) => {
+      const home = CLUBS[i % CLUBS.length];
+      const away = CLUBS[(i + 3 + (i % 3)) % CLUBS.length]; // always a different club from the home team
+      const gameId = Number(db.prepare('INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(leagueId, dates[day], start, home, away, level, venue, field, 5 + ((i * 7) % 30)).lastInsertRowid);
+      const slots = ['CR', 'AR1', 'AR2'].map((role) => Number(db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(gameId, role).lastInsertRowid));
+      return { gameId, slots, date: dates[day] };
+    });
+
+    // A few games already staffed, so every status can be seen: two full confirmed crews, some offers waiting for an answer.
+    const place = (gameIndex, slotIndex, name, status) => db.prepare('UPDATE slots SET user_id = ?, status = ?, fee = ? WHERE id = ?')
+      .run(byName[name], status, fees[['CR', 'AR1', 'AR2'][slotIndex]], games[gameIndex].slots[slotIndex]);
+    [['Avery Stone', 'confirmed'], ['Dana Whitfield', 'confirmed'], ['Gabe Lindqvist', 'confirmed']].forEach(([name, status], s) => place(6, s, name, status)); // U19 ECNL-RL
+    [['Jules Abbott', 'confirmed'], ['Kai Tanaka', 'confirmed'], ['Lena Ortiz', 'confirmed']].forEach(([name, status], s) => place(2, s, name, status)); // U14 Boys
+    place(4, 0, 'Jules Abbott', 'offered'); place(4, 1, 'Hana Park', 'offered');
+    place(1, 0, 'Nora Quinn', 'offered');
+    place(9, 0, 'Blake Rivera', 'confirmed');
+
+    // A few days off. Marking Blake out on a day he is already confirmed makes a conflict to look at.
+    const markAway = (name, date, status, from = null, to = null) => db.prepare('INSERT INTO availability (user_id, date, status, from_min, to_min) VALUES (?, ?, ?, ?, ?)')
+      .run(byName[name], date, status, from, to);
+    markAway('Blake Rivera', games[9].date, 'out');
+    markAway('Cameron Hayes', dates.sat1, 'out');
+    markAway('Eli Navarro', dates.sun1, 'partial', 720, 1200);
+    markAway('Hana Park', dates.sat2, 'partial', 480, 840);
+    markAway('Owen Patel', dates.sat1, 'all');
+    return { referees: ids.length, games: games.length };
+  });
+}
+
+// Removes only what addTestData made: the test referees, and the games at "Test " venues. Anything real is left alone.
+// If a test referee was offered a real game, that slot goes back to open.
+function removeTestData(db, leagueId) {
+  return transaction(db, () => {
+    const testers = db.prepare('SELECT id FROM users WHERE league_id = ? AND email LIKE ?').all(leagueId, `%@${TEST_DOMAIN}`).map((u) => u.id);
+    for (const id of testers) {
+      db.prepare(`UPDATE slots SET user_id = NULL, status = 'open', fee = NULL, undo_user_id = NULL, undo_status = NULL, undo_fee = NULL, undo_by = NULL, undo_until = NULL WHERE user_id = ?`).run(id);
+      db.prepare('UPDATE slots SET undo_user_id = NULL, undo_status = NULL, undo_fee = NULL, undo_by = NULL, undo_until = NULL WHERE undo_user_id = ? OR undo_by = ?').run(id, id);
+      db.prepare('DELETE FROM invites WHERE invited_by = ?').run(id);
+      db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    }
+    const games = db.prepare(`DELETE FROM games WHERE league_id = ? AND venue LIKE 'Test %'`).run(leagueId).changes;
+    return { referees: testers.length, games: Number(games) };
+  });
+}
+
+module.exports = { addTestData, removeTestData, hasTestData, TEST_DOMAIN, TEST_PASSWORD };
