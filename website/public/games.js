@@ -51,7 +51,7 @@ function render() {
     `<button type="button" class="card stat ${tone}" data-filter="${filter}" data-key="stat-${filter}"><strong class="num">${value}</strong><span>${label}</span></button>`).join('');
   $('#filters').innerHTML = FILTERS.map(([key, label]) =>
     `<button type="button" class="filter" aria-pressed="${view.f.status === key}" data-filter="${key}" data-key="filter-${key}">${label}</button>`).join('')
-    + `<button type="button" class="filter filter-toggle" id="filters-toggle" aria-expanded="${view.panelOpen}" aria-controls="filter-panel">${icon('gear')}More filters${chips().length ? `<span class="badge" aria-hidden="true">${chips().length}</span><span class="sr-only">, ${chips().length} on</span>` : ''}</button>`;
+    + `<button type="button" class="filter filter-toggle" id="filters-toggle" aria-expanded="${view.panelOpen}" aria-controls="filter-panel">${icon('gear')}Filters${chips().length ? `<span class="badge" aria-hidden="true">${chips().length}</span><span class="sr-only">, ${chips().length} on</span>` : ''}</button>`;
 
   const shown = Filters.filterGames(view.games, view.f);
   renderActive(shown.length);
@@ -79,15 +79,16 @@ async function openAssign(slotId) {
       ${r.reason ? '' : `<button type="button" class="btn btn-cta" data-offer="${r.id}" data-name="${esc(r.name)}">Offer game<span class="sr-only"> to ${esc(r.name)}</span></button>`}</li>`;
   const sheet = openSheet(`Assign ${slot.role}`, `${teams(game)} · ${dayText(game.date)}, ${clock(game.start)}`,
     `<p class="caption">Available referees are listed first, then the best fit for this game${data.game.age ? ` (U${data.game.age}${data.game.top ? ', top league' : ''})` : ''} by rating. Fee: $${data.slot.fee}.</p>
-    ${people.length ? `<details class="filter-details"><summary>Filters</summary>
-        <form id="cand-filters" class="stack" novalidate>
-          <label class="field" for="c-query">Search by name<input class="input" id="c-query" name="query" type="search" autocomplete="off"></label>
-          ${pillChecks({ name: 'freeOnly', legend: 'Availability', values: [], options: [['1', 'Available only']] })}
-          ${pillChecks({ name: 'fits', legend: 'Fit for this game', values: [], options: [['fit', 'Good fit'], ['stretch', 'Stretch'], ['no', 'Not suited'], ['unrated', 'Not rated']] })}
-          ${pillChecks({ name: 'ratings', legend: 'Rating', values: [], options: [...RATINGS.map((r) => [r, String(r)]), ['none', 'Not rated']] })}
-          ${pillChecks({ name: 'levels', legend: 'License level', values: [], options: [...REF_LEVELS.map((l) => [l, l]), ['none', 'Not set']] })}
-          <div class="row"><button type="button" class="btn btn-ghost" data-clear-cand>Clear filters</button></div>
-        </form></details>
+    ${people.length ? `<form id="cand-filters" class="stack" novalidate aria-label="Filter referees">
+          <label class="sr-only" for="c-query">Search by name</label><input class="input" id="c-query" name="query" type="search" placeholder="Search by name" autocomplete="off">
+          <div class="dd-row">
+            ${dd({ name: 'freeOnly', label: 'Availability', single: true, options: [['1', 'Available only']] })}
+            ${dd({ name: 'fits', label: 'Fit', options: [['fit', 'Good fit'], ['stretch', 'Stretch'], ['no', 'Not suited'], ['unrated', 'Not rated']] })}
+            ${dd({ name: 'ratings', label: 'Rating', options: [...RATINGS.map((r) => [r, String(r)]), ['none', 'Not rated']] })}
+            ${dd({ name: 'levels', label: 'License', options: [...REF_LEVELS.map((l) => [l, l]), ['none', 'Not set']] })}
+            <button type="button" class="btn btn-ghost" data-clear-cand>Clear</button>
+          </div>
+        </form>
       <p class="caption" id="cand-count" role="status"></p><div id="cand-list"></div>`
       : '<div class="empty"><p class="muted">No referees to offer yet.</p><a class="btn btn-primary" href="/referees">Invite referees</a></div>'}`);
   const draw = () => {
@@ -110,7 +111,7 @@ async function openAssign(slotId) {
     sheet.onchange = sheet.oninput;
   }
   sheet.onclick = async (event) => {
-    if (event.target.closest('[data-clear-cand]')) { $('#cand-filters', sheet).reset(); read(); return; }
+    if (event.target.closest('[data-clear-cand]')) { $('#cand-filters', sheet).reset(); ddRefreshAll(sheet); read(); return; }
     const button = event.target.closest('[data-offer]');
     if (!button) return;
     await busy(button, async () => {
@@ -220,9 +221,10 @@ async function openReferee(refId, fromSlotId = null) {
     ${fromSlot ? `<button type="button" class="btn btn-secondary" id="unassign-here">Unassign from ${esc(teams(fromGame))}, ${fromSlot.role}</button>` : ''}
     <div class="stack"><div class="row between"><h3>Upcoming games (${assignments.length})</h3>
       ${assignments.length ? '<label class="check"><input type="checkbox" id="pick-all"> Select all</label>' : ''}</div>
-      ${assignments.length ? `<form id="up-filters" class="stack" novalidate>
-        ${pills({ name: 'status', legend: 'Show', value: 'all', options: [['all', 'All'], ['offered', 'Offered'], ['confirmed', 'Confirmed']] })}
-        <div class="two"><label class="field" for="up-from">From date<input class="input" id="up-from" name="dateFrom" type="date"></label><label class="field" for="up-to">To date<input class="input" id="up-to" name="dateTo" type="date"></label></div></form>
+      ${assignments.length ? `<form id="up-filters" class="dd-row" novalidate aria-label="Filter upcoming games">
+        ${dd({ name: 'status', label: 'Show', single: true, options: [['offered', 'Offered'], ['confirmed', 'Confirmed']] })}
+        ${ddCustom({ label: 'Date', content: '<div class="two"><label class="field" for="up-from">From<input class="input" id="up-from" name="dateFrom" type="date"></label><label class="field" for="up-to">To<input class="input" id="up-to" name="dateTo" type="date"></label></div>' })}
+      </form>
       <p class="caption" id="up-count" role="status"></p><div id="upcoming-list"></div>
       <button type="button" class="btn btn-secondary" id="unassign-picked" disabled>Unassign selected</button>`
         : '<p class="muted">No upcoming games.</p>'}</div>`);
@@ -300,13 +302,14 @@ async function openSuggest() {
   if (data.unrated) notes.push(`${data.unrated} ${data.unrated === 1 ? 'referee has' : 'referees have'} no rating and ${data.unrated === 1 ? 'was' : 'were'} left out. Rate them on the Referees page.`);
   const sheet = openSheet('Suggested assignments', 'Biggest games first, each with the best-rated free referee who suits it. Nothing is offered until you press the button.', `
     ${notes.length ? `<div class="stack">${notes.map((n) => `<p class="caption">${esc(n)}</p>`).join('')}</div>` : ''}
-    ${picks.length ? `<details class="filter-details"><summary>Filters</summary>
-        <form id="pick-filters" class="stack" novalidate>
-          <label class="field" for="pk-query">Search referee, team or venue<input class="input" id="pk-query" name="query" type="search" autocomplete="off"></label>
-          ${pillChecks({ name: 'roles', legend: 'Slot', values: [], options: [['CR', 'Center'], ['AR', 'Assistant']] })}
-          <div class="two"><label class="field" for="pk-from">From date<input class="input" id="pk-from" name="dateFrom" type="date"></label><label class="field" for="pk-to">To date<input class="input" id="pk-to" name="dateTo" type="date"></label></div>
-          <div class="row"><button type="button" class="btn btn-ghost" data-clear-picks>Clear filters</button></div>
-        </form></details>
+    ${picks.length ? `<form id="pick-filters" class="stack" novalidate aria-label="Filter suggestions">
+          <label class="sr-only" for="pk-query">Search referee, team or venue</label><input class="input" id="pk-query" name="query" type="search" placeholder="Search referee, team or venue" autocomplete="off">
+          <div class="dd-row">
+            ${dd({ name: 'roles', label: 'Slot', options: [['CR', 'Center'], ['AR', 'Assistant']] })}
+            ${ddCustom({ label: 'Date', content: '<div class="two"><label class="field" for="pk-from">From<input class="input" id="pk-from" name="dateFrom" type="date"></label><label class="field" for="pk-to">To<input class="input" id="pk-to" name="dateTo" type="date"></label></div>' })}
+            <button type="button" class="btn btn-ghost" data-clear-picks>Clear</button>
+          </div>
+        </form>
       <p class="caption">Only the picks shown below are offered, so you can filter to one weekend or one referee first.</p>
       <div class="row between"><strong id="pick-count" role="status"></strong><label class="check"><input type="checkbox" id="keep-all"> Select all shown</label></div>
       <div id="pick-list"></div>
@@ -342,7 +345,7 @@ async function openSuggest() {
     draw();
   };
   sheet.onclick = async (event) => {
-    if (event.target.closest('[data-clear-picks]')) { $('#pick-filters', sheet).reset(); return readFilters(); }
+    if (event.target.closest('[data-clear-picks]')) { $('#pick-filters', sheet).reset(); ddRefreshAll(sheet); return readFilters(); }
     const go = event.target.closest('#offer-kept');
     if (!go) return;
     const keep = shownIndexes().filter((i) => selected.has(i)).map((i) => picks[i]);
@@ -381,7 +384,8 @@ function clearFilters() {
   render();
 }
 
-// The filter panel is built from the games you have, so it only offers venues, ages and referees that exist.
+// The filter row is built from the games you have, so it only offers venues, ages and referees that exist.
+// Each filter is a small button that opens a menu: click an option to tick it, click it again to untick it.
 function renderPanel() {
   const f = view.f;
   const traits = view.games.map(Filters.gameTraits);
@@ -389,30 +393,22 @@ function renderPanel() {
   const ages = [...new Set(traits.map((t) => t.age))].sort((a, b) => (a === null) - (b === null) || a - b);
   const genders = ['Boys', 'Girls', 'Coed', 'Not stated'].filter((g) => traits.some((t) => t.gender === g));
   const referees = [...new Map(view.games.flatMap((g) => g.slots).filter((s) => s.ref).map((s) => [s.ref.id, s.ref.name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  const input = (name, label, type, value, extra = '') => `<label class="field" for="f-${name}">${label}<input class="input" id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
-  $('#filter-panel').innerHTML = `<form id="filter-form" class="card filter-panel" novalidate aria-label="Game filters">
-    <div class="filter-grid">
-      <div class="stack">
-        <div class="two">${input('dateFrom', 'From date', 'date', f.dateFrom)}${input('dateTo', 'To date', 'date', f.dateTo)}</div>
-        <div class="row"><button type="button" class="btn btn-ghost" data-quick="today">Today</button><button type="button" class="btn btn-ghost" data-quick="weekend">This weekend</button><button type="button" class="btn btn-ghost" data-quick="week">Next 7 days</button></div>
-      </div>
-      ${pillChecks({ name: 'days', legend: 'Day of the week', values: f.days, options: [1, 2, 3, 4, 5, 6, 0].map((d) => [d, Filters.DAYS[d]]) })}
-      <div class="stack">
-        <div class="two">${input('timeFrom', 'Starts after', 'time', f.timeFrom)}${input('timeTo', 'Starts before', 'time', f.timeTo)}</div>
-        <div class="row"><button type="button" class="btn btn-ghost" data-quick="morning">Morning</button><button type="button" class="btn btn-ghost" data-quick="afternoon">Afternoon</button><button type="button" class="btn btn-ghost" data-quick="evening">Evening</button></div>
-      </div>
-      ${pillChecks({ name: 'venues', legend: 'Location (venue)', values: f.venues, scroll: true, options: venues.map((v) => [v, v]) })}
-      ${pillChecks({ name: 'ages', legend: 'Age group', values: f.ages, options: ages.map((a) => [a === null ? 'none' : a, a === null ? 'No age' : `U${a}`]) })}
-      ${pillChecks({ name: 'genders', legend: 'Gender', values: f.genders, options: genders.map((g) => [g, g]) })}
-      ${pillChecks({ name: 'tiers', legend: 'League type', values: f.tiers, options: [['top', 'Top league'], ['standard', 'Standard level']] })}
-      ${pillChecks({ name: 'presets', legend: 'Preset (length and pay)', values: f.presets, options: [['default', 'Default'], ...view.presets.map((p) => [p.id, p.name])] })}
-      ${pillChecks({ name: 'needs', legend: 'Still needs', values: f.needs, options: [['CR', 'A Center'], ['AR', 'An assistant']] })}
-      ${pills({ name: 'staffing', legend: 'Staffing', value: f.staffing, options: [['all', 'Any'], ['needs', 'Needs referees'], ['full', 'Fully staffed'], ['empty', 'No one assigned']] })}
-      ${pills({ name: 'referee', legend: 'Referee on the game', value: f.referee, options: [['', 'Anyone'], ...referees.map(([id, name]) => [id, name])] }).replace('class="pills"', 'class="pills pills-scroll"')}
-      <div class="stack">${input('maxMiles', 'Within this many miles', 'number', f.maxMiles, 'min="0" max="1000" step="1" inputmode="numeric"')}<p class="caption">Games with no distance entered are left out.</p></div>
-    </div>
-    <div class="row"><button type="button" class="btn btn-secondary" data-clear-filters>Clear all filters</button></div>
+  const field = (name, label, type, value, extra = '') => `<label class="field" for="f-${name}">${label}<input class="input" id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
+  $('#filter-panel').innerHTML = `<form id="filter-form" class="dd-row" novalidate aria-label="Game filters">
+    ${ddCustom({ label: 'Date', content: `<div class="quick-row"><button type="button" class="bubble" data-quick="today">Today</button><button type="button" class="bubble" data-quick="weekend">This weekend</button><button type="button" class="bubble" data-quick="week">Next 7 days</button></div>
+      <div class="two">${field('dateFrom', 'From', 'date', f.dateFrom)}${field('dateTo', 'To', 'date', f.dateTo)}</div>` })}
+    ${dd({ name: 'days', label: 'Day', values: f.days, options: [1, 2, 3, 4, 5, 6, 0].map((d) => [d, Filters.DAYS[d]]) })}
+    ${ddCustom({ label: 'Time', content: `<div class="two">${field('timeFrom', 'Starts after', 'time', f.timeFrom)}${field('timeTo', 'Starts before', 'time', f.timeTo)}</div>` })}
+    ${ddSearch({ name: 'venues', label: 'Location', placeholder: 'Search venues', values: f.venues, options: venues.map((v) => [v, v]) })}
+    ${dd({ name: 'ages', label: 'Age', values: f.ages, options: ages.map((a) => [a === null ? 'none' : a, a === null ? 'No age' : `U${a}`]) })}
+    ${dd({ name: 'genders', label: 'Gender', values: f.genders, options: genders.map((g) => [g, g]) })}
+    ${dd({ name: 'tiers', label: 'League', values: f.tiers, options: [['top', 'Top league'], ['standard', 'Standard level']] })}
+    ${dd({ name: 'presets', label: 'Preset', values: f.presets, options: [['default', 'Default'], ...view.presets.map((p) => [p.id, p.name])] })}
+    ${dd({ name: 'staffing', label: 'Staffing', values: f.staffing, options: [['needs', 'Needs referees'], ['center', 'Needs a Center'], ['assistant', 'Needs an assistant'], ['full', 'Fully staffed'], ['empty', 'No one assigned']] })}
+    ${ddSearch({ name: 'referee', label: 'Referee', single: true, placeholder: 'Search referees', values: f.referee ? [f.referee] : [], options: referees.map(([id, name]) => [id, name]) })}
+    ${ddCustom({ label: 'Distance', unit: ' mi', content: `${field('maxMiles', 'Within this many miles', 'number', f.maxMiles, 'min="0" max="1000" step="1" inputmode="numeric"')}<p class="caption">Games with no distance entered are left out.</p>` })}
   </form>`;
+  ddRefreshAll($('#filter-panel'));
   $('#filter-panel').hidden = !view.panelOpen;
 }
 
@@ -425,13 +421,13 @@ function readPanel() {
   Object.assign(view.f, {
     dateFrom: form.elements.dateFrom.value, dateTo: form.elements.dateTo.value, timeFrom: form.elements.timeFrom.value, timeTo: form.elements.timeTo.value,
     maxMiles: form.elements.maxMiles.value, days: many('days'), venues: many('venues'), ages: many('ages'), genders: many('genders'), tiers: many('tiers'),
-    presets: many('presets'), needs: many('needs'), staffing: one('staffing', 'all'), referee: one('referee', ''),
+    presets: many('presets'), staffing: many('staffing'), referee: one('referee', ''),
   });
 }
 
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-// The quick buttons for dates and times of day.
+// The quick buttons for dates. They fill in the boxes; the menu stays open.
 function applyQuick(kind) {
   const today = new Date();
   const set = {
@@ -439,12 +435,11 @@ function applyQuick(kind) {
     week: { dateFrom: isoDay(today), dateTo: isoDay(addDays(today, 6)) },
     weekend: today.getDay() === 0 ? { dateFrom: isoDay(today), dateTo: isoDay(today) }
       : { dateFrom: isoDay(addDays(today, today.getDay() === 6 ? 0 : 6 - today.getDay())), dateTo: isoDay(addDays(today, today.getDay() === 6 ? 1 : 7 - today.getDay())) },
-    morning: { timeFrom: '', timeTo: '11:59' },
-    afternoon: { timeFrom: '12:00', timeTo: '16:59' },
-    evening: { timeFrom: '17:00', timeTo: '' },
   }[kind];
-  Object.assign(view.f, set);
-  renderPanel();
+  const form = $('#filter-form');
+  Object.entries(set).forEach(([name, value]) => { form.elements[name].value = value; });
+  readPanel();
+  ddRefreshAll(form);
   render();
 }
 

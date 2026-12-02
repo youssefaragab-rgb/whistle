@@ -292,10 +292,6 @@ body.auth { display: block; }
 .preset-form { max-width: 640px; }
 
 /* ---------- Filters ---------- */
-.filter-panel { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); }
-.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-5); align-items: start; }
-.pills-scroll { max-height: 144px; overflow: auto; padding: 2px; }
-.pills-scroll legend { position: sticky; top: 0; background: var(--surface-200); }
 .active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .active-filters .caption { margin-right: var(--space-2); }
 .chip-remove { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 var(--space-3); border: 1.5px solid var(--brand); border-radius: var(--radius-pill); background: var(--brand-tint); color: var(--brand-ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
@@ -303,9 +299,41 @@ body.auth { display: block; }
 .filter-toggle .badge { margin-left: 2px; }
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .filter-bar .search { flex: 1 1 220px; }
-.filter-details { border: 1.5px solid var(--border-strong); border-radius: var(--radius-md); padding: 0 var(--space-3); }
-.filter-details summary { display: flex; align-items: center; min-height: 44px; font-weight: 700; cursor: pointer; }
-.filter-details[open] summary { border-bottom: 1px solid var(--border); margin-bottom: var(--space-3); }
-.filter-details form { padding-bottom: var(--space-3); }
 .list-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: end; }
 .list-tools .field { flex: 1 1 240px; }
+
+/* ---------- Filter dropdowns ---------- */
+.dd { position: relative; display: inline-block; }
+.dd-button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 var(--space-3) 0 var(--space-4); border: 1.5px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-200); color: var(--ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.dd-button:hover { background: var(--surface-300); }
+.dd-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dd-on .dd-button { border-color: var(--brand); background: var(--brand-tint); color: var(--brand-ink); }
+.dd-summary { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.dd-caret { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.dd-open .dd-caret { transform: rotate(180deg); }
+.dd-menu { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 220px; max-height: 320px; overflow: auto; padding: var(--space-2); background: var(--surface-200); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-sheet); }
+.dd-menu[hidden] { display: none; }
+.dd-menu-wide { min-width: 300px; display: grid; gap: var(--space-3); padding: var(--space-3); }
+.dd-option { position: relative; display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-3); border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; cursor: pointer; }
+.dd-option:hover { background: var(--surface-300); }
+.dd-option input { position: absolute; opacity: 0; width: 100%; height: 100%; inset: 0; margin: 0; cursor: pointer; }
+.dd-option .tick { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1.5px solid var(--border-strong); border-radius: 5px; background: var(--surface-200); }
+.dd-option input:checked + .tick { border-color: var(--brand); background: var(--brand); }
+.dd-option input:checked + .tick::after { content: ''; width: 5px; height: 10px; margin-top: -2px; border: solid var(--on-brand); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dd-option input:focus-visible + .tick { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dd-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.filter-search { flex: 1 1 220px; max-width: 320px; }
+/* Inside a side sheet the menu opens across the whole row, so it never runs off the edge. */
+dialog .dd-row, dialog .filter-bar { position: relative; }
+dialog .dd { position: static; }
+dialog .dd-menu { left: 0; right: 0; min-width: 0; max-height: 260px; }
+.dd-option[hidden] { display: none; }
+.dd-search { margin-bottom: var(--space-2); }
+.dd-hint { padding: 0 var(--space-3) var(--space-2); }
+.dd-hint[hidden] { display: none; }
+.dd-menu-wide { min-width: 360px; }
+.quick-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.bubble { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--space-4); border: 1.5px solid var(--brand); border-radius: var(--radius-pill); background: var(--surface-200); color: var(--brand-text); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.bubble:hover { background: var(--brand-tint); }
+.bubble:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

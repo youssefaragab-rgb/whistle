@@ -124,14 +124,16 @@ function manage(id) {
 }
 
 function mountFilters() {
-  $('#ref-filter-bar').innerHTML = `<form class="card filter-panel" id="ref-filters" novalidate aria-label="Filter referees"><div class="filter-grid">
-    <label class="field" for="r-query">Search<input class="input" id="r-query" name="query" type="search" placeholder="Name, email, phone, address, US Soccer ID" autocomplete="off"></label>
-    ${pills({ name: 'status', legend: 'Status', value: 'all', options: [['all', 'All'], ['active', 'Active'], ['inactive', 'Inactive']] })}
-    ${pillChecks({ name: 'ratings', legend: 'Rating', values: [], options: [...RATINGS.map((r) => [r, String(r)]), ['none', 'Not rated']] })}
-    ${pillChecks({ name: 'levels', legend: 'License level', values: [], options: [...REF_LEVELS.map((l) => [l, l]), ['none', 'Not set']] })}
-    ${pills({ name: 'ussf', legend: 'US Soccer ID', value: 'all', options: [['all', 'Any'], ['checked', 'Checked'], ['unchecked', 'Not checked'], ['none', 'No ID']] })}
-    ${pills({ name: 'holds', legend: 'Games', value: 'all', options: [['all', 'Any'], ['has', 'Has games'], ['none', 'No games']] })}
-    </div><div class="row"><button type="button" class="btn btn-secondary" data-clear-ref>Clear filters</button><span class="caption" id="ref-count" role="status"></span></div></form>`;
+  $('#ref-filter-bar').innerHTML = `<form class="filter-bar" id="ref-filters" novalidate aria-label="Filter referees">
+    <label class="sr-only" for="r-query">Search referees</label><input class="input filter-search" id="r-query" name="query" type="search" placeholder="Search name, email, phone, ID" autocomplete="off">
+    <div class="dd-row">
+      ${dd({ name: 'status', label: 'Status', single: true, options: [['active', 'Active'], ['inactive', 'Inactive']] })}
+      ${dd({ name: 'ratings', label: 'Rating', options: [...RATINGS.map((r) => [r, String(r)]), ['none', 'Not rated']] })}
+      ${dd({ name: 'levels', label: 'License', options: [...REF_LEVELS.map((l) => [l, l]), ['none', 'Not set']] })}
+      ${dd({ name: 'ussf', label: 'US Soccer ID', single: true, options: [['checked', 'Checked'], ['unchecked', 'Not checked'], ['none', 'No ID']] })}
+      ${dd({ name: 'holds', label: 'Games', single: true, options: [['has', 'Has games'], ['none', 'No games']] })}
+      <button type="button" class="btn btn-ghost" data-clear-ref>Clear</button>
+    </div><span class="caption" id="ref-count" role="status"></span></form>`;
   const form = $('#ref-filters');
   const read = () => {
     const many = (name) => [...form.querySelectorAll(`input[name="${name}"]:checked`)].map((i) => i.value);
@@ -142,12 +144,12 @@ function mountFilters() {
   form.addEventListener('input', read);
   form.addEventListener('change', read);
   form.addEventListener('submit', (event) => event.preventDefault());
-  form.addEventListener('click', (event) => { if (event.target.closest('[data-clear-ref]')) { form.reset(); read(); } });
+  form.addEventListener('click', (event) => { if (event.target.closest('[data-clear-ref]')) { form.reset(); ddRefreshAll(form); read(); } });
 }
 
 function main() {
   mountFilters();
-  $('#people').addEventListener('click', (event) => { if (event.target.closest('[data-clear-ref]')) { $('#ref-filters').reset(); $('#ref-filters').dispatchEvent(new Event('change')); } });
+  $('#people').addEventListener('click', (event) => { if (event.target.closest('[data-clear-ref]')) { $('#ref-filters').reset(); ddRefreshAll($('#ref-filters')); $('#ref-filters').dispatchEvent(new Event('change')); } });
   $('#people').addEventListener('click', (event) => {
     const button = event.target.closest('[data-manage]');
     if (button) manage(Number(button.dataset.manage));

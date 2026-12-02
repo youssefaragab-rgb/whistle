@@ -21,7 +21,18 @@
 
   /* ---------- games (assignor) ---------- */
   const newGameFilters = () => ({ status: 'all', query: '', dateFrom: '', dateTo: '', timeFrom: '', timeTo: '', days: [], venues: [], ages: [], genders: [], tiers: [],
-    presets: [], needs: [], staffing: 'all', referee: '', maxMiles: '' });
+    presets: [], staffing: [], referee: '', maxMiles: '' });
+
+  // Staffing choices. A game matches when it fits ANY of the ticked ones.
+  function matchesStaffing(game, kind) {
+    const open = game.slots.filter((s) => s.status === 'open');
+    if (kind === 'needs') return open.length > 0;
+    if (kind === 'center') return open.some((s) => s.role === 'CR');
+    if (kind === 'assistant') return open.some((s) => s.role !== 'CR');
+    if (kind === 'full') return open.length === 0;
+    if (kind === 'empty') return open.length === game.slots.length;
+    return false;
+  }
 
   // A slot counts as a conflict when the server found a clash; otherwise by its own status.
   const slotMatches = (slot, status) => (status === 'conflict' ? Boolean(slot.conflict) : slot.status === status);
@@ -33,7 +44,6 @@
     const maxMiles = f.maxMiles === '' || f.maxMiles === null || f.maxMiles === undefined ? null : Number(f.maxMiles);
     return games.filter((game) => {
       const traits = gameTraits(game);
-      const open = game.slots.filter((s) => s.status === 'open');
       if (f.status && f.status !== 'all' && !game.slots.some((s) => slotMatches(s, f.status))) return false;
       if (query && !text(game.home, game.away, game.venue, game.field, game.level, game.preset && game.preset.name, ...game.slots.map((s) => s.ref && s.ref.name)).includes(query)) return false;
       if (f.dateFrom && game.date < f.dateFrom) return false;
@@ -46,10 +56,7 @@
       if (!has(f.genders, traits.gender)) return false;
       if (!has(f.tiers, traits.top ? 'top' : 'standard')) return false;
       if (!has(f.presets, game.preset ? game.preset.id : 'default')) return false;
-      if (f.needs.length && !f.needs.some((need) => open.some((s) => (need === 'CR' ? s.role === 'CR' : s.role !== 'CR')))) return false;
-      if (f.staffing === 'needs' && !open.length) return false;
-      if (f.staffing === 'full' && open.length) return false;
-      if (f.staffing === 'empty' && open.length !== game.slots.length) return false;
+      if (f.staffing.length && !f.staffing.some((kind) => matchesStaffing(game, kind))) return false;
       if (f.referee && !game.slots.some((s) => s.ref && String(s.ref.id) === String(f.referee))) return false;
       if (maxMiles !== null && !(game.miles !== null && game.miles !== undefined && game.miles <= maxMiles)) return false;
       return true;
@@ -71,8 +78,7 @@
     f.genders.forEach((g) => add('genders', g, g));
     f.tiers.forEach((t) => add('tiers', t, t === 'top' ? 'Top league' : 'Standard level'));
     f.presets.forEach((p) => add('presets', p, p === 'default' ? 'Default preset' : (ctx.presetName ? ctx.presetName(p) : `Preset ${p}`)));
-    f.needs.forEach((n) => add('needs', n, n === 'CR' ? 'Needs a Center' : 'Needs an AR'));
-    if (f.staffing !== 'all') add('staffing', f.staffing, { needs: 'Needs referees', full: 'Fully staffed', empty: 'No one assigned' }[f.staffing]);
+    f.staffing.forEach((k) => add('staffing', k, { needs: 'Needs referees', center: 'Needs a Center', assistant: 'Needs an assistant', full: 'Fully staffed', empty: 'No one assigned' }[k]));
     if (f.referee) add('referee', f.referee, `Referee: ${ctx.refereeName ? ctx.refereeName(f.referee) : f.referee}`);
     if (f.maxMiles !== '' && f.maxMiles !== null && f.maxMiles !== undefined) add('maxMiles', f.maxMiles, `Within ${f.maxMiles} miles`);
     return chips;
@@ -82,7 +88,7 @@
   function withoutGameFilter(f, key, value) {
     const next = { ...f };
     if (Array.isArray(f[key])) next[key] = f[key].filter((v) => v !== String(value));
-    else next[key] = key === 'staffing' ? 'all' : '';
+    else next[key] = '';
     return next;
   }
 

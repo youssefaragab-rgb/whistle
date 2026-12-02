@@ -13,7 +13,8 @@ function review(data) {
   if (summary.errors) parts.push(`${summary.errors} with problems (skipped)`);
   $('#review').innerHTML = `<h2>2. Check the rows</h2>
     <div class="card note" role="status"><p>${parts.join(' · ')}</p></div>
-    ${pills({ name: 'rowstatus', legend: 'Show rows', value: rowFilter, options: [['all', `All (${rows.length})`], ['ok', `Will add (${summary.ok})`], ['duplicate', `Skipped (${summary.duplicates})`], ['error', `Problems (${summary.errors})`]] })}
+    <div class="dd-row">${dd({ name: 'rowstatus', label: 'Show rows', single: true, values: rowFilter === 'all' ? [] : [rowFilter],
+      options: [['ok', `Will add (${summary.ok})`], ['duplicate', `Skipped (${summary.duplicates})`], ['error', `Problems (${summary.errors})`]] })}</div>
     <div class="card table-wrap"><table><caption class="sr-only">Rows found in your file</caption>
       <thead><tr><th scope="col">Row</th><th scope="col">Date</th><th scope="col">Time</th><th scope="col">Game</th><th scope="col">Where</th><th scope="col">Result</th></tr></thead>
       <tbody>${shownRows.map((r) => {
@@ -30,9 +31,9 @@ function review(data) {
     </div>`;
   $('#review').onchange = (event) => {
     if (event.target.name !== 'rowstatus') return;
-    rowFilter = event.target.value;
+    rowFilter = event.target.checked ? event.target.value : 'all';
     review(lastData);
-    const again = $('#review input[name=rowstatus]:checked');
+    const again = $('#review .dd-button');
     if (again) again.focus();
   };
   $('#commit').addEventListener('click', (event) => busy(event.currentTarget, async () => {

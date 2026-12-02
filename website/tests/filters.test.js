@@ -60,11 +60,13 @@ test('games: by venue, age, gender, level type and preset', () => {
 });
 
 test('games: by what still needs doing, who is on them, distance and status', () => {
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ needs: ['CR'] }))), [1, 2], 'games with an open Center slot');
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ needs: ['AR'] }))), [1, 2, 4], 'games with an open AR slot');
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: 'needs' }))), [1, 2, 4]);
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: 'full' }))), [3]);
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: 'empty' }))), [1, 2]);
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: ['center'] }))), [1, 2], 'games with an open Center slot');
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: ['assistant'] }))), [1, 2, 4], 'games with an open assistant slot');
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: ['needs'] }))), [1, 2, 4]);
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: ['full'] }))), [3]);
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: ['empty'] }))), [1, 2]);
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: ['full', 'empty'] }))), [1, 2, 3], 'several staffing choices add together');
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ staffing: ['center', 'full'] }))), [1, 2, 3]);
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ referee: '11' }))), [3, 4], 'games a referee is on');
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ maxMiles: '10' }))), [1], 'within 10 miles; a game with no distance is not included');
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ maxMiles: 30 }))), [1, 2]);
@@ -81,17 +83,18 @@ test('games: search covers teams, place, level, preset and referees, and filters
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ query: 'dana' }))), [4], 'a referee on the game');
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ query: '  ECNL ' }))), [3]);
   assert.deepEqual(ids(F.filterGames(GAMES, withF({ venues: ['North Park'], genders: ['Boys'], timeTo: '10:00' }))), [1], 'every filter has to match');
-  assert.deepEqual(ids(F.filterGames(GAMES, withF({ venues: ['North Park'], staffing: 'full', needs: ['CR'] }))), [], 'nothing matches, and that is an empty list not an error');
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ venues: ['North Park'], staffing: ['full'], maxMiles: '5' }))), [], 'nothing matches, and that is an empty list not an error');
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ venues: ['North Park'], staffing: ['full', 'center'] }))), [1, 3], 'staffing choices add together, then combine with the venue');
 });
 
 test('the chips above the list describe each active filter and can be removed one at a time', () => {
-  const f = withF({ dateFrom: '2026-12-05', venues: ['North Park', 'East Field'], ages: ['12'], tiers: ['top'], presets: ['default', '7'], staffing: 'needs', referee: '11', maxMiles: '15', needs: ['CR'], days: ['6'] });
+  const f = withF({ dateFrom: '2026-12-05', venues: ['North Park', 'East Field'], ages: ['12'], tiers: ['top'], presets: ['default', '7'], staffing: ['needs', 'center'], referee: '11', maxMiles: '15', days: ['6'] });
   const chips = F.activeGameFilters(f, { presetName: (id) => ({ 7: 'Base' }[id]), refereeName: (id) => ({ 11: 'Avery' }[id]) });
-  assert.deepEqual(chips.map((c) => c.label), ['From 2026-12-05', 'Sat', 'North Park', 'East Field', 'U12', 'Top league', 'Default preset', 'Base', 'Needs a Center', 'Needs referees', 'Referee: Avery', 'Within 15 miles']);
+  assert.deepEqual(chips.map((c) => c.label), ['From 2026-12-05', 'Sat', 'North Park', 'East Field', 'U12', 'Top league', 'Default preset', 'Base', 'Needs referees', 'Needs a Center', 'Referee: Avery', 'Within 15 miles']);
   const less = F.withoutGameFilter(f, 'venues', 'North Park');
   assert.deepEqual(less.venues, ['East Field']);
   assert.deepEqual(f.venues, ['North Park', 'East Field'], 'the original is not changed');
-  assert.equal(F.withoutGameFilter(f, 'staffing', 'needs').staffing, 'all');
+  assert.deepEqual(F.withoutGameFilter(f, 'staffing', 'needs').staffing, ['center']);
   assert.equal(F.withoutGameFilter(f, 'maxMiles', '15').maxMiles, '');
   assert.equal(F.withoutGameFilter(f, 'dateFrom', '2026-12-05').dateFrom, '');
   let left = f;
