@@ -5,11 +5,22 @@ const config = require('./src/config');
 const { open } = require('./src/db');
 const admin = require('./src/admin');
 const { backup } = require('./src/backup');
+const { createMailer } = require('./src/mail');
 
 const HELP = `Whistle admin commands
 
   node website/cli.js create-league "League name" assignor@email.com "Assignor Name"
       Makes a league and prints a one-time link for its first assignor to create their account.
+
+  node website/cli.js add-assignor <league number> assignor@email.com "Assignor Name"
+      Prints a one-time link that lets one more person join a league as an assignor.
+
+  node website/cli.js transfer-assignor current@email.com new@email.com
+      Moves a league's assignorship to another person in the same league (the old assignor becomes a referee).
+      Customers cannot do this themselves. Only run it after confirming with the club.
+
+  node website/cli.js test-email you@example.com
+      Sends a test message with the current email settings, to check that email works.
 
   node website/cli.js backup
       Saves a copy of the database in the data/backups folder (keeps the newest 14).
@@ -60,12 +71,29 @@ function demo() {
   console.log(`Demo ready. Sign in at ${config.baseUrl}/login with password "${password}" as:\n  assignor@demo.test (assignor)\n  youssef@demo.test (referee)\n  and maya, jon, sam, priya, alex, dana @demo.test`);
 }
 
+(async () => {
 try {
   if (command === 'create-league') {
     const [leagueName, email, name] = args;
     if (!leagueName || !email || !name) throw new Error('Give a league name, the assignor\'s email and the assignor\'s name. Run with no command for help.');
     const leagueId = admin.createLeague(db, leagueName);
     console.log(`Created "${leagueName}". Send this one-time link to ${name} (valid 7 days):\n${admin.inviteFirstAssignor(db, config, { leagueId, email, name })}`);
+  } else if (command === 'add-assignor') {
+    const [leagueId, email, name] = args;
+    if (!leagueId || !email || !name) throw new Error('Give the league number, the assignor\'s email and their name.');
+    const league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(Number(leagueId));
+    if (!league) throw new Error('There is no league with that number. Run "list" to see them.');
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email.trim().toLowerCase())) throw new Error('That email already has an account.');
+    console.log(`Send this one-time link to ${name} (valid 7 days):\n${admin.inviteFirstAssignor(db, config, { leagueId: league.id, email, name })}`);
+  } else if (command === 'transfer-assignor') {
+    const [fromEmail, toEmail] = args;
+    const result = admin.transferAssignor(db, { fromEmail, toEmail });
+    console.log(`Done. ${result.to} is now the assignor and ${result.from} is now a referee. Both must sign in again.`);
+  } else if (command === 'test-email') {
+    if (!args[0]) throw new Error('Give the address to send the test to.');
+    const mail = createMailer({ driver: config.mailDriver, dataDir: config.dataDir, apiKey: config.resendApiKey, from: config.mailFrom, replyTo: config.mailReplyTo });
+    await mail.send({ to: args[0], subject: 'Whistle test email', text: 'If you can read this, Whistle can send email.\n' });
+    console.log(mail.delivers ? `Sent through ${mail.driver}. Check the inbox (and the spam folder) of ${args[0]}.` : 'The driver is "outbox", so nothing was delivered. It was saved in data/outbox.jsonl. Set MAIL_DRIVER=resend to deliver.');
   } else if (command === 'backup') {
     console.log(`Backup saved: ${backup(db, config.dataDir)}`);
   } else if (command === 'list') {
@@ -84,3 +112,4 @@ try {
 } finally {
   db.close();
 }
+})();

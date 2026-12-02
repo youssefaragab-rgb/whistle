@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whistle · Settings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Public+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+</head>
+<body data-page="Settings">
+<a class="skip" href="#main">Skip to main content</a>
+<div class="shell">
+  <header class="sidebar"></header>
+  <main id="main" tabindex="-1">
+    <div class="page">
+      <header><h1>Settings</h1><p class="muted">Set how long your games run and what each referee is paid.</p></header>
+      <form class="card settings-form" id="settings-form" novalidate>
+        <fieldset>
+          <legend>Game length</legend>
+          <label class="field" for="length">Minutes per game
+            <input class="input" id="length" name="length" type="number" min="30" max="240" step="5" inputmode="numeric" aria-describedby="length-help"></label>
+          <p class="caption" id="length-help">Used to find clashes: a referee cannot take two games that start closer together than this, and must be available for the whole game.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Pay per game</legend>
+          <div class="settings-grid">
+            <label class="field" for="fee-CR">Center referee ($)<input class="input" id="fee-CR" name="CR" type="number" min="0" max="1000" step="1" inputmode="numeric"></label>
+            <label class="field" for="fee-AR1">Assistant 1 ($)<input class="input" id="fee-AR1" name="AR1" type="number" min="0" max="1000" step="1" inputmode="numeric"></label>
+            <label class="field" for="fee-AR2">Assistant 2 ($)<input class="input" id="fee-AR2" name="AR2" type="number" min="0" max="1000" step="1" inputmode="numeric"></label>
+          </div>
+          <p class="caption">A referee's pay is locked in when you offer them the game. Changing it here only affects games you offer from now on.</p>
+        </fieldset>
+        <p class="error" id="form-error" role="alert"></p>
+        <div class="row"><button type="submit" class="btn btn-cta">Save settings</button></div>
+      </form>
+      <div class="card note" role="note">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l8 3v5c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V7z"/></svg>
+        <p><strong>Changing who the assignor is</strong> is not done from this page, to keep your league safe. Email us and we will confirm with your club before moving it to another account.</p>
+      </div>
+    </div>
+  </main>
+</div>
+<dialog class="sheet" id="sheet"></dialog>
+<div class="toast-region" aria-live="polite"></div>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
+<script src="/ui.js"></script>
+<script src="/settings.js"></script>
+</body>
+</html>

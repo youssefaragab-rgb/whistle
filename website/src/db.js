@@ -75,6 +75,14 @@ const MIGRATIONS = [
      to_min INTEGER,
      PRIMARY KEY (user_id, date)
    );`,
+  // 3: each league sets its own game length and pay. A slot remembers the fee it was offered at,
+  // so changing the pay later does not change what a referee already agreed to.
+  `ALTER TABLE leagues ADD COLUMN game_length_min INTEGER NOT NULL DEFAULT 90;
+   ALTER TABLE leagues ADD COLUMN fee_cr INTEGER NOT NULL DEFAULT 85;
+   ALTER TABLE leagues ADD COLUMN fee_ar1 INTEGER NOT NULL DEFAULT 60;
+   ALTER TABLE leagues ADD COLUMN fee_ar2 INTEGER NOT NULL DEFAULT 70;
+   ALTER TABLE slots ADD COLUMN fee INTEGER;
+   ALTER TABLE slots ADD COLUMN undo_fee INTEGER;`,
 ];
 
 function open(file) {

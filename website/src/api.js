@@ -4,7 +4,7 @@ const auth = require('./auth');
 const rules = require('./rules');
 const { HttpError, sendJson, readJson } = require('./http');
 const { transaction } = require('./db');
-const { inviteEmail } = require('./mail');
+const { inviteEmail, offerEmail } = require('./mail');
 
 const INVITE_DAYS = 7;
 const UNDO_SECONDS = 60;
@@ -55,8 +55,14 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   // Games a person already holds (offered or confirmed), used to find clashes.
   const heldGames = (userId) => db.prepare(`SELECT g.* FROM slots s JOIN games g ON g.id = s.game_id
     WHERE s.user_id = ? AND s.status IN ('offered', 'confirmed')`).all(userId);
+  // Game length and pay are set by each league's assignor.
+  const settingsFor = (leagueId) => {
+    const row = db.prepare('SELECT game_length_min, fee_cr, fee_ar1, fee_ar2 FROM leagues WHERE id = ?').get(leagueId);
+    return { gameLength: row.game_length_min, fees: { CR: row.fee_cr, AR1: row.fee_ar1, AR2: row.fee_ar2 } };
+  };
   const availabilityFor = (userId, date) => db.prepare('SELECT * FROM availability WHERE user_id = ? AND date = ?').get(userId, date) || null;
-  const whyBlocked = (userId, game) => rules.blocker({ game, otherGames: heldGames(userId), availability: availabilityFor(userId, game.date) });
+  const whyBlocked = (userId, game) => rules.blocker({ game, otherGames: heldGames(userId), availability: availabilityFor(userId, game.date),
+    gameLength: settingsFor(game.league_id).gameLength });
 
   function slotForLeague(slotId, leagueId) {
     const slot = db.prepare(`SELECT s.*, g.league_id, g.date, g.start_min FROM slots s JOIN games g ON g.id = s.game_id
@@ -66,13 +72,16 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   }
 
   // Records who held a slot before this change, so the person who made it can undo within a minute.
+  // The fee is fixed when a slot is offered, and cleared when it goes back to open.
   function changeSlot(slot, actorId, userId, status) {
-    db.prepare(`UPDATE slots SET user_id = ?, status = ?, undo_user_id = ?, undo_status = ?, undo_by = ?, undo_until = ? WHERE id = ?`)
-      .run(userId, status, slot.user_id, slot.status, actorId, now() + UNDO_SECONDS * 1000, slot.id);
+    const fee = status === 'open' ? null : (slot.fee ?? settingsFor(slot.league_id).fees[slot.role]);
+    db.prepare(`UPDATE slots SET user_id = ?, status = ?, fee = ?, undo_user_id = ?, undo_status = ?, undo_fee = ?, undo_by = ?, undo_until = ? WHERE id = ?`)
+      .run(userId, status, fee, slot.user_id, slot.status, slot.fee, actorId, now() + UNDO_SECONDS * 1000, slot.id);
   }
 
   // Builds the games a person is allowed to see, with each slot's referee and any clash.
   function gamesView(leagueId, { onlyUserId = null } = {}) {
+    const { gameLength, fees } = settingsFor(leagueId);
     const games = db.prepare('SELECT * FROM games WHERE league_id = ? ORDER BY date, start_min, id').all(leagueId);
     const slots = db.prepare(`SELECT s.*, u.name AS ref_name FROM slots s JOIN games g ON g.id = s.game_id
       LEFT JOIN users u ON u.id = s.user_id WHERE g.league_id = ? ORDER BY s.game_id, ${ROLE_ORDER}`).all(leagueId);
@@ -90,8 +99,8 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
         venue: game.venue, field: game.field, miles: game.miles,
         slots: mine.filter((s) => !onlyUserId || s.user_id === onlyUserId).map((s) => {
           const conflict = s.user_id && s.status !== 'open'
-            ? rules.blocker({ game, otherGames: open(s.user_id), availability: availabilityFor(s.user_id, game.date) }) : '';
-          return { id: s.id, role: s.role, status: s.status, fee: rules.FEES[s.role], conflict,
+            ? rules.blocker({ game, otherGames: open(s.user_id), availability: availabilityFor(s.user_id, game.date), gameLength }) : '';
+          return { id: s.id, role: s.role, status: s.status, fee: s.status === 'open' ? fees[s.role] : (s.fee ?? fees[s.role]), conflict,
             ref: s.user_id ? { id: s.user_id, name: s.ref_name } : null };
         }),
       });
@@ -149,15 +158,22 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
       return { id: Number(result.lastInsertRowid), email: address, name, role, expiresAt };
     });
     const link = inviteLink(token);
-    await mail.send({ to: address, ...inviteEmail({ name, inviterName: inviter.name, leagueName: inviter.league_name, link, role }) });
-    // Until a real email service is connected, the link is shown to the assignor so they can pass it on.
-    return { invite, emailSent: mail.delivers, ...(mail.delivers ? {} : { devLink: link }) };
+    let delivered = false;
+    try {
+      await mail.send({ to: address, ...inviteEmail({ name, inviterName: inviter.name, leagueName: inviter.league_name, link, role }) });
+      delivered = mail.delivers;
+    } catch (error) {
+      console.error(`[mail] could not send an invitation: ${error.message}`);
+    }
+    // If the email could not be delivered (no email service connected, or it failed), the link is shown to the assignor so they can pass it on.
+    return { invite, emailSent: delivered, ...(delivered ? {} : { devLink: link }) };
   }
 
   route('POST', '/api/invites', 'assignor', async ({ body, user }) => {
-    const role = body.role === undefined ? 'referee' : body.role;
-    if (!['referee', 'assignor'].includes(role)) throw new HttpError(400, 'Role must be referee or assignor.');
-    return { status: 201, data: await issueInvite({ inviter: user, address: email(body.email), name: text(body.name, 'Name', { max: 80 }), role }) };
+    // Assignors cannot create other assignors, and cannot hand their league to someone else.
+    // Assignor accounts are set up by the Whistle team only (see the admin commands in cli.js).
+    if (body.role !== undefined && body.role !== 'referee') throw new HttpError(403, 'Assignor accounts are set up by the Whistle team. Contact us to add or change one.');
+    return { status: 201, data: await issueInvite({ inviter: user, address: email(body.email), name: text(body.name, 'Name', { max: 80 }), role: 'referee' }) };
   });
 
   route('POST', '/api/invites/:id/resend', 'assignor', async ({ params, user }) => {
@@ -204,6 +220,20 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
       WHERE league_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id DESC`).all(user.league_id, now()),
   }));
 
+  /* ---------- league settings: game length and pay ---------- */
+  // Everyone in the league can read them (referees need the game length); only the assignor can change them.
+  route('GET', '/api/settings', 'any', async ({ user }) => ({ settings: settingsFor(user.league_id) }));
+
+  route('PUT', '/api/settings', 'assignor', async ({ body, user }) => {
+    const fees = body.fees && typeof body.fees === 'object' ? body.fees : {};
+    const next = { gameLength: body.gameLength, fees: { CR: fees.CR, AR1: fees.AR1, AR2: fees.AR2 } };
+    const problem = rules.checkSettings(next);
+    if (problem) throw new HttpError(400, problem);
+    db.prepare('UPDATE leagues SET game_length_min = ?, fee_cr = ?, fee_ar1 = ?, fee_ar2 = ? WHERE id = ?')
+      .run(next.gameLength, next.fees.CR, next.fees.AR1, next.fees.AR2, user.league_id);
+    return { settings: settingsFor(user.league_id) };
+  });
+
   /* ---------- games (assignor) ---------- */
   route('GET', '/api/games', 'assignor', async ({ user }) => ({ games: gamesView(user.league_id) }));
 
@@ -228,20 +258,21 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   route('GET', '/api/slots/:id/candidates', 'assignor', async ({ params, user }) => {
     const slot = slotForLeague(id(params.id), user.league_id);
     const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
+    const settings = settingsFor(user.league_id);
     const people = db.prepare(`SELECT id, name, level FROM users WHERE league_id = ? AND role = 'referee' AND active = 1
       AND id NOT IN (SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL AND id <> ?)`).all(user.league_id, game.id, slot.id);
     const candidates = people.map((person) => {
       const held = heldGames(person.id);
-      return { ...person, reason: rules.blocker({ game, otherGames: held, availability: availabilityFor(person.id, game.date) }),
+      return { ...person, reason: rules.blocker({ game, otherGames: held, availability: availabilityFor(person.id, game.date), gameLength: settings.gameLength }),
         gamesThatDay: held.filter((g) => g.date === game.date).length };
     }).sort((a, b) => Boolean(a.reason) - Boolean(b.reason) || a.gamesThatDay - b.gamesThatDay || a.name.localeCompare(b.name));
-    return { slot: { id: slot.id, role: slot.role, fee: rules.FEES[slot.role] }, candidates };
+    return { slot: { id: slot.id, role: slot.role, fee: settings.fees[slot.role] }, candidates };
   });
 
   route('POST', '/api/slots/:id/offer', 'assignor', async ({ params, body, user }) => {
     const slot = slotForLeague(id(params.id), user.league_id);
     const game = db.prepare('SELECT * FROM games WHERE id = ?').get(slot.game_id);
-    const target = db.prepare(`SELECT id, name FROM users WHERE id = ? AND league_id = ? AND role = 'referee' AND active = 1`).get(whole(body.userId, 'Referee', { min: 1, max: 1e9 }), user.league_id);
+    const target = db.prepare(`SELECT id, name, email FROM users WHERE id = ? AND league_id = ? AND role = 'referee' AND active = 1`).get(whole(body.userId, 'Referee', { min: 1, max: 1e9 }), user.league_id);
     if (!target) throw new HttpError(404, 'That referee was not found.');
     if (db.prepare('SELECT 1 FROM slots WHERE game_id = ? AND user_id = ? AND id <> ?').get(game.id, target.id, slot.id)) {
       throw new HttpError(409, `${target.name} is already on this game.`);
@@ -249,7 +280,12 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     const reason = whyBlocked(target.id, game);
     if (reason) throw new HttpError(409, `${target.name} cannot take this game: ${reason}.`);
     changeSlot(slot, user.id, target.id, 'offered');
-    return { slot: { id: slot.id, status: 'offered', ref: target } };
+    // Tell the referee by email. A failed email never stops the offer, and the offer is also waiting on their Home page.
+    const fee = db.prepare('SELECT fee FROM slots WHERE id = ?').get(slot.id).fee;
+    Promise.resolve().then(() => mail.send({ to: target.email, ...offerEmail({ name: target.name, assignorName: user.name, leagueName: user.league_name,
+      game, role: slot.role, fee, link: `${config.baseUrl}/home` }) }))
+      .catch((error) => console.error(`[mail] could not send an offer email: ${error.message}`));
+    return { slot: { id: slot.id, status: 'offered', ref: { id: target.id, name: target.name } } };
   });
 
   route('POST', '/api/slots/:id/clear', 'assignor', async ({ params, user }) => {
@@ -283,8 +319,8 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   route('POST', '/api/slots/:id/undo', 'any', async ({ params, user }) => {
     const slot = slotForLeague(id(params.id), user.league_id);
     if (slot.undo_by !== user.id || !slot.undo_until || slot.undo_until < now()) throw new HttpError(409, 'It is too late to undo that.');
-    db.prepare(`UPDATE slots SET user_id = ?, status = ?, undo_user_id = NULL, undo_status = NULL, undo_by = NULL, undo_until = NULL WHERE id = ?`)
-      .run(slot.undo_user_id, slot.undo_status, slot.id);
+    db.prepare(`UPDATE slots SET user_id = ?, status = ?, fee = ?, undo_user_id = NULL, undo_status = NULL, undo_fee = NULL, undo_by = NULL, undo_until = NULL WHERE id = ?`)
+      .run(slot.undo_user_id, slot.undo_status, slot.undo_fee, slot.id);
     return { slot: { id: slot.id, status: slot.undo_status } };
   });
 

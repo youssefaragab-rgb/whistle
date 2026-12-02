@@ -5,6 +5,7 @@ const today = new Date();
 const month = { year: today.getFullYear(), index: today.getMonth() };
 let days = {}; // date -> { status, from, to }
 let confirmed = []; // my confirmed games, so a change can warn about them
+let gameLength = 90; // minutes per game, set by the league's assignor
 
 const iso = (y, m, d) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 const shortHours = (day) => (day.status === 'all' ? 'All' : day.status === 'out' ? 'Off' : `${(day.to - day.from) / 60}h`);
@@ -16,7 +17,8 @@ function describe(day) {
 }
 
 async function load() {
-  const [availability, mine] = await Promise.all([api.get('/api/availability'), api.get('/api/my/games')]);
+  const [availability, mine, league] = await Promise.all([api.get('/api/availability'), api.get('/api/my/games'), api.get('/api/settings')]);
+  gameLength = league.settings.gameLength;
   days = Object.fromEntries(availability.days.map((d) => [d.date, d]));
   confirmed = mine.games.filter((g) => g.slots[0].status === 'confirmed');
   render();
@@ -75,7 +77,7 @@ function edit(key) {
     if (draft.to <= draft.from) draft.to = Math.min(draft.from + 60, 1320);
     $('#to', sheet).innerHTML = options(draft.from + 30, 1320, draft.to);
     $('#length b', sheet).textContent = `Available for ${hoursText(draft.to - draft.from)}`;
-    const missed = booked.some((g) => draft.status === 'out' || (draft.status === 'partial' && (g.start < draft.from || g.start + 90 > draft.to)));
+    const missed = booked.some((g) => draft.status === 'out' || (draft.status === 'partial' && (g.start < draft.from || g.start + gameLength > draft.to)));
     $('#warning', sheet).textContent = missed ? 'Heads up: this does not cover your confirmed game. Saving will not cancel it, so tell your assignor.' : '';
   };
   sheet.querySelectorAll('input[name="status"]').forEach((radio) => radio.addEventListener('change', () => {

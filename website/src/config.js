@@ -16,7 +16,11 @@ module.exports = {
   secureCookies: process.env.SECURE_COOKIES === '1',
   // Set when a trusted proxy (the cloud host) forwards the real visitor address.
   trustProxy: process.env.TRUST_PROXY === '1',
+  // Email: "outbox" saves messages to a file; "resend" delivers them. The key is a secret and only ever lives in the environment.
   mailDriver: process.env.MAIL_DRIVER || 'outbox',
+  mailFrom: process.env.MAIL_FROM || '',
+  mailReplyTo: process.env.MAIL_REPLY_TO || '',
+  resendApiKey: process.env.RESEND_API_KEY || '',
   production: process.env.NODE_ENV === 'production',
   // Where the page files are. WHISTLE_PUBLIC lets a test copy of the pages be tried before it replaces the real ones.
   publicDir: path.resolve(process.env.WHISTLE_PUBLIC || path.join(__dirname, '..', 'public')),

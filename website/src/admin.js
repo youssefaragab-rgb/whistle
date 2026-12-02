@@ -1,5 +1,6 @@
 // Setup actions that are done from the command line (or in tests), not from the website.
 const auth = require('./auth');
+const { transaction } = require('./db');
 
 function createLeague(db, name) {
   const clean = String(name || '').trim();
@@ -24,4 +25,29 @@ function inviteFirstAssignor(db, config, { leagueId, email, name, now = Date.now
   return `${config.baseUrl}/invite/${token}`;
 }
 
-module.exports = { createLeague, createUser, inviteFirstAssignor };
+// Moves a league's assignorship from one account to another. Only the Whistle team can do this (from the command
+// line), after confirming with the club. Customers cannot do it from the website, on purpose, for security.
+// The new assignor must already be a person in the same league; the old one becomes a referee.
+function transferAssignor(db, { fromEmail, toEmail }) {
+  const find = (address) => db.prepare('SELECT * FROM users WHERE email = ?').get(String(address || '').trim().toLowerCase());
+  const from = find(fromEmail);
+  const to = find(toEmail);
+  if (!from || from.role !== 'assignor') throw new Error('The first email must belong to a current assignor.');
+  if (!to) throw new Error('The new assignor needs an account first. Invite them as a referee, let them join, then transfer.');
+  if (to.id === from.id) throw new Error('Those are the same account.');
+  if (to.league_id !== from.league_id) throw new Error('Both accounts must be in the same league.');
+  if (to.role === 'assignor') throw new Error('The second account is already an assignor.');
+  if (!to.active) throw new Error('The second account is inactive.');
+  if (db.prepare(`SELECT 1 FROM slots WHERE user_id = ? AND status <> 'open'`).get(to.id)) {
+    throw new Error('The new assignor still has offered or confirmed games as a referee. Move those to someone else first.');
+  }
+  transaction(db, () => {
+    db.prepare(`UPDATE users SET role = 'assignor' WHERE id = ?`).run(to.id);
+    db.prepare(`UPDATE users SET role = 'referee' WHERE id = ?`).run(from.id);
+    // Everyone involved has to sign in again, so no old page keeps the old powers.
+    db.prepare('DELETE FROM sessions WHERE user_id IN (?, ?)').run(from.id, to.id);
+  });
+  return { from: from.email, to: to.email };
+}
+
+module.exports = { createLeague, createUser, inviteFirstAssignor, transferAssignor };

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { open } = require('../src/db');
+const { open, MIGRATIONS } = require('../src/db');
 const { backup } = require('../src/backup');
 const admin = require('../src/admin');
 
@@ -33,10 +33,10 @@ test('the database file is private to its owner and the shape is versioned', () 
   const file = path.join(dir, 'whistle.db');
   const db = open(file);
   assert.equal(fs.statSync(file).mode & 0o077, 0);
-  assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 2);
+  assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_version').get().v, MIGRATIONS.length);
   db.close();
   const again = open(file); // opening twice must not repeat the setup
-  assert.equal(again.prepare('SELECT COUNT(*) AS n FROM schema_version').get().n, 2);
+  assert.equal(again.prepare('SELECT COUNT(*) AS n FROM schema_version').get().n, MIGRATIONS.length);
   again.close();
   fs.rmSync(dir, { recursive: true });
 });

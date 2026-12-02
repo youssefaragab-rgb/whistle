@@ -6,7 +6,17 @@ const { createMailer } = require('./src/mail');
 const { createApp } = require('./src/app');
 
 const db = open(path.join(config.dataDir, 'whistle.db'));
-const mail = createMailer({ driver: config.mailDriver, dataDir: config.dataDir });
+function chooseMailer() {
+  try {
+    return createMailer({ driver: config.mailDriver, dataDir: config.dataDir, apiKey: config.resendApiKey, from: config.mailFrom, replyTo: config.mailReplyTo });
+  } catch (error) {
+    // A mistake in the email settings must not take the whole site down. Fall back to the outbox and say so loudly.
+    console.error(`[mail] ${error.message} Falling back to the outbox: NO EMAIL WILL BE DELIVERED.`);
+    return createMailer({ driver: 'outbox', dataDir: config.dataDir });
+  }
+}
+const mail = chooseMailer();
+console.log(`[mail] driver: ${mail.driver}${mail.delivers ? ' (delivering real email)' : ' (messages are saved to a file, not delivered)'}`);
 const app = createApp({ db, config, mail });
 
 const server = app.listen(config.port, config.host);

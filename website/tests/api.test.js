@@ -6,6 +6,7 @@ const path = require('node:path');
 const { open } = require('../src/db');
 const { createApp } = require('../src/app');
 const admin = require('../src/admin');
+const { createMailer, offerEmail } = require('../src/mail');
 
 const PASSWORD = 'a long test password';
 const publicDir = path.resolve(process.env.WHISTLE_PUBLIC || path.join(__dirname, '..', 'public'));
@@ -177,7 +178,7 @@ test('invitations expire, can be re-sent, revoked, and cannot reuse an existing 
 
   assert.equal((await w.boss.post('/api/invites', { email: 'alex@example.com', name: 'Alex' })).status, 409);
   assert.equal((await w.boss.post('/api/invites', { email: 'not-an-email', name: 'X' })).status, 400);
-  assert.equal((await w.boss.post('/api/invites', { email: 'x@example.com', name: 'X', role: 'admin' })).status, 400);
+  assert.equal((await w.boss.post('/api/invites', { email: 'x@example.com', name: 'X', role: 'admin' })).status, 403);
 
   const list = await w.boss.get('/api/referees');
   assert.equal(list.data.invites.length, 1);
@@ -377,4 +378,176 @@ test('security headers are sent', async () => {
   assert.equal(r.headers.get('x-frame-options'), 'DENY');
   assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
   await w.close();
+});
+
+/* ---------- league settings: game length and pay ---------- */
+
+test('each league sets its own game length and pay, and only its assignor can change them', async () => {
+  const w = await world();
+  const alex = await w.login('alex@example.com');
+  const before = (await w.boss.get('/api/settings')).data.settings;
+  assert.deepEqual(before, { gameLength: 90, fees: { CR: 85, AR1: 60, AR2: 70 } }, 'new leagues start with the defaults');
+  assert.equal((await alex.get('/api/settings')).status, 200, 'referees can read them');
+  assert.equal((await alex.put('/api/settings', { gameLength: 60, fees: { CR: 1, AR1: 1, AR2: 1 } })).status, 403, 'referees cannot change them');
+
+  for (const bad of [
+    { gameLength: 10, fees: { CR: 85, AR1: 60, AR2: 70 } },
+    { gameLength: 93, fees: { CR: 85, AR1: 60, AR2: 70 } },
+    { gameLength: 90, fees: { CR: -1, AR1: 60, AR2: 70 } },
+    { gameLength: 90, fees: { CR: 85.5, AR1: 60, AR2: 70 } },
+    { gameLength: 90, fees: { CR: 5000, AR1: 60, AR2: 70 } },
+    { gameLength: 90, fees: { CR: 85 } },
+    { gameLength: '90', fees: { CR: 85, AR1: 60, AR2: 70 } },
+    { gameLength: 90 },
+  ]) assert.equal((await w.boss.put('/api/settings', bad)).status, 400, JSON.stringify(bad));
+  assert.deepEqual((await w.boss.get('/api/settings')).data.settings, before, 'bad input changes nothing');
+
+  const saved = await w.boss.put('/api/settings', { gameLength: 60, fees: { CR: 100, AR1: 75, AR2: 80 } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await alex.get('/api/settings')).data.settings, { gameLength: 60, fees: { CR: 100, AR1: 75, AR2: 80 } });
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].fee, 100, 'open slots show the new pay');
+  assert.equal((await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`)).data.slot.fee, 100);
+  await w.close();
+});
+
+test('a referee keeps the pay they were offered, even if the league changes pay later', async () => {
+  const w = await world();
+  const alex = await w.login('alex@example.com');
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await w.boss.put('/api/settings', { gameLength: 90, fees: { CR: 120, AR1: 60, AR2: 70 } });
+  assert.equal((await alex.get('/api/my/games')).data.games[0].slots[0].fee, 85, 'offered at 85, still 85');
+  await alex.post(`/api/slots/${w.slot(0).id}/respond`, { answer: 'accept' });
+  assert.equal((await alex.get('/api/my/games')).data.games[0].slots[0].fee, 85, 'confirmed at 85');
+  await w.boss.post(`/api/slots/${w.slot(0).id}/clear`);
+  const undo = await w.boss.post(`/api/slots/${w.slot(0).id}/undo`);
+  assert.equal(undo.status, 200);
+  assert.equal((await alex.get('/api/my/games')).data.games[0].slots[0].fee, 85, 'undoing a removal restores the original pay');
+  await w.boss.post(`/api/slots/${w.slot(0).id}/clear`);
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.dana });
+  const dana = await w.login('dana@example.com');
+  assert.equal((await dana.get('/api/my/games')).data.games[0].slots[0].fee, 120, 'a new offer uses the new pay');
+  await w.close();
+});
+
+test('game length changes which games clash', async () => {
+  const w = await world();
+  const second = await w.boss.post('/api/games', { home: 'A', away: 'B', date: '2026-12-05', start: 1040, venue: 'Cal Expo' }); // 50 minutes after the first
+  const slotId = second.data.game.slots[0].id;
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  assert.equal((await w.boss.post(`/api/slots/${slotId}/offer`, { userId: w.people.alex })).status, 409, 'clash with 90-minute games');
+  await w.boss.put('/api/settings', { gameLength: 45, fees: { CR: 85, AR1: 60, AR2: 70 } });
+  assert.equal((await w.boss.post(`/api/slots/${slotId}/offer`, { userId: w.people.alex })).status, 200, 'no clash with 45-minute games');
+  await w.boss.put('/api/settings', { gameLength: 120, fees: { CR: 85, AR1: 60, AR2: 70 } });
+  const flagged = (await w.boss.get('/api/games')).data.games.flatMap((g) => g.slots).filter((s) => s.conflict);
+  assert.ok(flagged.length >= 1, 'a longer game length shows clashes that were not there before');
+  await w.close();
+});
+
+test('league settings are separate for each league', async () => {
+  const w = await world();
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  await boss2.put('/api/settings', { gameLength: 40, fees: { CR: 10, AR1: 10, AR2: 10 } });
+  assert.deepEqual((await w.boss.get('/api/settings')).data.settings, { gameLength: 90, fees: { CR: 85, AR1: 60, AR2: 70 } }, 'the other league cannot change ours');
+  assert.equal((await boss2.get('/api/settings')).data.settings.gameLength, 40);
+  await w.close();
+});
+
+/* ---------- assignorship can only be moved by the Whistle team ---------- */
+
+test('customers cannot create assignors or change roles from the website', async () => {
+  const w = await world();
+  for (const role of ['assignor', 'admin']) {
+    assert.equal((await w.boss.post('/api/invites', { email: 'new@example.com', name: 'New', role })).status, 403);
+  }
+  assert.equal(w.db.prepare('SELECT COUNT(*) n FROM invites').get().n, 0);
+  for (const [method, url] of [['PUT', '/api/users/1'], ['POST', '/api/transfer'], ['POST', '/api/assignor'], ['PUT', '/api/me']]) {
+    const b = browser(w.base);
+    await b.call('POST', '/api/login', { email: 'boss@example.com', password: PASSWORD });
+    assert.ok([404, 405].includes((await b.call(method, url, {})).status), `${method} ${url} does not exist`);
+  }
+  await w.close();
+});
+
+test('the Whistle team can transfer assignorship from the command line', async () => {
+  const w = await world();
+  const bossOld = browser(w.base);
+  await bossOld.call('POST', '/api/login', { email: 'boss@example.com', password: PASSWORD });
+  const result = admin.transferAssignor(w.db, { fromEmail: 'boss@example.com', toEmail: 'ALEX@example.com' });
+  assert.deepEqual(result, { from: 'boss@example.com', to: 'alex@example.com' });
+  assert.equal((await bossOld.call('GET', '/api/me')).status, 401, 'everyone involved is signed out');
+  const newBoss = await w.login('alex@example.com');
+  assert.equal((await newBoss.get('/api/games')).status, 200, 'the new assignor has assignor powers');
+  const oldBoss = await w.login('boss@example.com');
+  assert.equal((await oldBoss.get('/api/games')).status, 403, 'the old assignor no longer does');
+  assert.equal((await oldBoss.get('/api/my/games')).status, 200, 'and is now a referee');
+  await w.close();
+});
+
+test('a transfer is refused when it would break the rules', async () => {
+  const w = await world();
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'zed@example.com', name: 'Zed', role: 'referee', password: PASSWORD });
+  const t = (fromEmail, toEmail) => admin.transferAssignor(w.db, { fromEmail, toEmail });
+  assert.throws(() => t('boss@example.com', 'zed@example.com'), /same league/, 'never across leagues');
+  assert.throws(() => t('boss@example.com', 'nobody@example.com'), /needs an account/);
+  assert.throws(() => t('alex@example.com', 'dana@example.com'), /current assignor/, 'the sender must be the assignor');
+  assert.throws(() => t('boss@example.com', 'boss@example.com'), /same account/);
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  assert.throws(() => t('boss@example.com', 'alex@example.com'), /offered or confirmed/, 'a referee with games must hand them off first');
+  assert.equal(w.db.prepare(`SELECT role FROM users WHERE email = 'boss@example.com'`).get().role, 'assignor', 'a refused transfer changes nothing');
+  await w.close();
+});
+
+/* ---------- email ---------- */
+
+test('offers are emailed to the referee, and a broken email service never blocks the offer', async () => {
+  const w = await world();
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex })).status, 200);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const email = w.sent.find((m) => m.to === 'alex@example.com');
+  assert.ok(email, 'the referee got an email');
+  assert.match(email.subject, /Game offer: Surf vs Legacy/);
+  assert.match(email.text, /Pay: \$85/);
+  assert.match(email.text, /http:\/\/test\/home/);
+
+  const realLog = console.error;
+  console.error = () => {};
+  const originalSend = w.sent.push;
+  w.sent.push = () => { throw new Error('email service down'); }; // makes the pretend mailer fail
+  const offer = await w.boss.post(`/api/slots/${w.slot(1).id}/offer`, { userId: w.people.dana });
+  const invite = await w.boss.post('/api/invites', { email: 'newbie@example.com', name: 'Newbie' });
+  w.sent.push = originalSend;
+  console.error = realLog;
+  assert.equal(offer.status, 200, 'the offer still goes through');
+  assert.equal(invite.status, 201, 'the invitation is still created');
+  assert.equal(invite.data.emailSent, false);
+  assert.match(invite.data.devLink, /\/invite\//, 'the assignor is shown the link to pass on by hand');
+  await w.close();
+});
+
+test('the email service driver sends the right request and reports failures', async () => {
+  const calls = [];
+  const fetchFn = async (url, options) => { calls.push({ url, options }); return { ok: true, status: 200, json: async () => ({}) }; };
+  const mailer = createMailer({ driver: 'resend', apiKey: 'test-key', from: 'Whistle <hello@example.com>', replyTo: 'help@example.com', fetchFn });
+  assert.equal(mailer.delivers, true);
+  const realLog = console.log;
+  console.log = () => {};
+  await mailer.send({ to: 'a@example.com', subject: 'Hello\r\nBcc: evil@example.com', text: 'Body' });
+  console.log = realLog;
+  const sentBody = JSON.parse(calls[0].options.body);
+  assert.equal(calls[0].url, 'https://api.resend.com/emails');
+  assert.equal(calls[0].options.headers.Authorization, 'Bearer test-key');
+  assert.deepEqual(sentBody.to, ['a@example.com']);
+  assert.equal(sentBody.from, 'Whistle <hello@example.com>');
+  assert.equal(sentBody.reply_to, 'help@example.com');
+  assert.ok(!/[\r\n]/.test(sentBody.subject), 'a subject can never smuggle in extra email headers');
+
+  const refusing = createMailer({ driver: 'resend', apiKey: 'k', from: 'x@example.com', fetchFn: async () => ({ ok: false, status: 403, json: async () => ({ message: 'domain not verified' }) }) });
+  await assert.rejects(refusing.send({ to: 'a@example.com', subject: 's', text: 't' }), /403: domain not verified/);
+  assert.throws(() => createMailer({ driver: 'resend', from: 'x@example.com' }), /RESEND_API_KEY/);
+  assert.throws(() => createMailer({ driver: 'resend', apiKey: 'k' }), /MAIL_FROM/);
+  assert.throws(() => createMailer({ driver: 'carrier-pigeon' }), /Unknown mail driver/);
+  assert.match(offerEmail({ name: 'A', assignorName: 'B', leagueName: 'L', game: { date: '2026-12-05', start_min: 990, home: 'H', away: 'W', venue: 'V', field: '' }, role: 'CR', fee: 85, link: 'x' }).text, /4:30 PM/);
 });

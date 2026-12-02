@@ -23,9 +23,23 @@
 4. Every record belongs to a league, and leagues cannot see each other
 5. Daily database backups (3:00 AM, newest 14 kept in `data/backups`)
 
+**Added after Phase 1**
+
+- Each league's assignor sets the game length and the pay per role on the Settings page. A referee's pay is locked when they are offered the game.
+- Only the Whistle team can create assignors or move assignorship (`cli.js`). Customers cannot do it from the site, for security.
+- Email sending is built (Resend driver) and turns on with three settings. Invitations and game offers are emailed. See "Email setup" below.
+
+**Email setup (what is still needed from the owner)**
+
+1. A Resend account (or another provider; the driver is one small file) and an API key
+2. A domain Whistle can send from, with the DNS records Resend gives (SPF, DKIM) added, so mail does not go to spam
+3. `MAIL_DRIVER=resend`, `MAIL_FROM` and `RESEND_API_KEY` set in the site's service file, then restart
+4. `node website/cli.js test-email you@example.com` to confirm
+5. Before real launch: a public `BASE_URL` (links in emails must open on the referee's phone, not localhost) and an unsubscribe/contact line
+
 **Known gaps from Phase 1**
 
-- Email is not delivered yet. Invitations are saved to `data/outbox.jsonl` and the assignor is shown the link to send by hand. A real email service plugs into `website/src/mail.js`.
+- Until the email settings above are filled in, email is not delivered. Messages are saved to `data/outbox.jsonl` and the assignor is shown the invitation link to send by hand.
 - Backups are on the same disk as the database. Add an off-computer copy before going live.
 - No password reset yet. No way to deactivate a referee from the site yet.
 - Pay page shows only fees for confirmed games. Real pay tracking is Phase 2.

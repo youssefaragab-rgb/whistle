@@ -31,6 +31,8 @@ Run `npm start`, then open http://localhost:3005. Run the tests with `npm test`.
 - Database changes go in a new numbered entry at the end of `MIGRATIONS` in `db.js`. Never edit an old one.
 - Never commit anything in `data/`, and never print passwords, tokens or invitation links into logs.
 - Passwords and tokens are stored only as hashes. Pages may load only their own files and the Google fonts (see the Content-Security-Policy in `http.js`).
+- Assignor accounts are created and moved only by the Whistle team (`website/cli.js`). Never add a website feature that lets a customer create an assignor or hand off assignorship.
+- Email secrets (`RESEND_API_KEY`) live only in the environment, never in files or logs.
 - Run `npm test` before every commit. All tests must pass.
 
 ## Website structure and UI rules

@@ -36,6 +36,11 @@ Sign in at http://localhost:3015/login with `assignor@demo.test` or `youssef@dem
 | `npm test` | Run the automated tests |
 | `npm run backup` | Save a copy of the database |
 | `node website/cli.js list` | Show leagues, people and games |
+| `node website/cli.js add-assignor 1 email "Name"` | One-time link for an extra assignor in league 1 |
+| `node website/cli.js transfer-assignor old@email new@email` | Move a league's assignorship (Whistle team only) |
+| `node website/cli.js test-email you@example.com` | Check that email sending works |
+
+Assignorship is never changed from the website. A club that wants to move it to another account contacts us, and we confirm with them before running `transfer-assignor`.
 
 ## Where things are
 
@@ -55,6 +60,10 @@ Sign in at http://localhost:3015/login with `assignor@demo.test` or `youssef@dem
 | `SECURE_COOKIES` | off | Set to `1` once the site is served over HTTPS |
 | `TRUST_PROXY` | off | Set to `1` behind a host that forwards the visitor's address |
 | `WHISTLE_DATA` | `data/` | Where the database and backups live |
+| `MAIL_DRIVER` | outbox | `outbox` saves emails to `data/outbox.jsonl`; `resend` delivers them |
+| `MAIL_FROM` | none | Sender, e.g. `Whistle <hello@yourdomain.com>`. Needs a verified domain |
+| `MAIL_REPLY_TO` | none | Optional address replies go to |
+| `RESEND_API_KEY` | none | Secret key from the Resend dashboard. Never commit it |
 
 ## Brand
 
