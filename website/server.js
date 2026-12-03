@@ -32,6 +32,8 @@ server.on('error', (error) => {
 
 // Tidy out expired sign-ins and old invitations every hour.
 setInterval(() => app.api.sweep(), 60 * 60 * 1000).unref();
+// Also every hour: try again for any address that could not be found on the map.
+setInterval(() => app.api.retryLocations().catch((error) => console.error(`[geocode] retry failed: ${error.message}`)), 60 * 60 * 1000).unref();
 
 // Finish current work before stopping, so the database is closed cleanly.
 for (const signal of ['SIGINT', 'SIGTERM']) {

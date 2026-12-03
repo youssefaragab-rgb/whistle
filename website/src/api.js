@@ -231,13 +231,15 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const name = body.name === undefined ? invite.name : text(body.name, 'Name', { max: 80 });
     const problem = auth.checkPassword(body.password, invite.email);
     if (problem) throw new HttpError(400, problem);
+    const address = invite.role === 'referee' ? text(body.address, 'Address', { max: 200, optional: true }) : ''; // optional; referees can add it later on Home
     const userId = transaction(db, () => {
       if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(invite.email)) throw new HttpError(409, 'That email already has an account.');
-      const result = db.prepare('INSERT INTO users (league_id, email, name, role, password_hash) VALUES (?, ?, ?, ?, ?)')
-        .run(invite.league_id, invite.email, name, invite.role, auth.hashPassword(body.password));
+      const result = db.prepare('INSERT INTO users (league_id, email, name, role, password_hash, address) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(invite.league_id, invite.email, name, invite.role, auth.hashPassword(body.password), address);
       db.prepare(`UPDATE invites SET accepted_at = datetime('now') WHERE id = ?`).run(invite.id);
       return Number(result.lastInsertRowid);
     });
+    if (address) await locateUser(userId); // a new referee's home is found on the map now, so distances to every park are ready
     startSession(res, userId);
     return { status: 201, data: { user: { id: userId, name, email: invite.email, role: invite.role, league: invite.league_name } } };
   });
@@ -932,7 +934,17 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     }
   }
 
-  return { handle, sweep: () => { auth.purgeExpired(db, now()); loginLimiter.sweep(now()); loginIpLimiter.sweep(now()); inviteLimiter.sweep(now()); resetLimiter.sweep(now()); resetEmailLimiter.sweep(now()); } };
+  // Tries again for every address that could not be found (a typo fixed later, or the lookup service was down). Run hourly by the server.
+  async function retryLocations() {
+    const people = db.prepare(`SELECT id FROM users WHERE role = 'referee' AND active = 1 AND address <> '' AND (lat IS NULL OR geo_address <> address) LIMIT 100`).all();
+    const venues = db.prepare(`SELECT id FROM venues WHERE address <> '' AND (lat IS NULL OR geo_address <> address) LIMIT 100`).all();
+    let found = 0;
+    for (const p of people) if (await locateUser(p.id) === 'ok') found += 1;
+    for (const v of venues) if (await locateVenue(v.id) === 'ok') found += 1;
+    return { tried: people.length + venues.length, found };
+  }
+
+  return { handle, retryLocations, sweep: () => { auth.purgeExpired(db, now()); loginLimiter.sweep(now()); loginIpLimiter.sweep(now()); inviteLimiter.sweep(now()); resetLimiter.sweep(now()); resetEmailLimiter.sweep(now()); } };
 }
 
 module.exports = { createApi };

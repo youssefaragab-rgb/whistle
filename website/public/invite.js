@@ -8,6 +8,7 @@ async function main() {
     $('#intro').textContent = `${invite.invitedBy ? `${invite.invitedBy} invited you` : 'You are invited'} to ${invite.league} on Whistle as ${invite.role === 'assignor' ? 'an assignor' : 'a referee'}.`;
     $('#email').textContent = invite.email;
     form.elements.name.value = invite.name;
+    $('#address-field').hidden = $('#address-help').hidden = invite.role !== 'referee';
     form.hidden = false;
     form.elements.password.focus();
   } catch (error) {
@@ -31,7 +32,7 @@ form.addEventListener('submit', async (event) => {
   button.disabled = true;
   button.textContent = 'Creating your account…';
   try {
-    const { user } = await api.post(`/api/invites/${encodeURIComponent(token)}/accept`, { name, password });
+    const { user } = await api.post(`/api/invites/${encodeURIComponent(token)}/accept`, { name, password, address: form.elements.address.value.trim() });
     location.assign(user.role === 'assignor' ? '/' : '/home');
   } catch (error) {
     message.textContent = error.message;

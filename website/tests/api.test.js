@@ -21,7 +21,7 @@ async function start({ geocoder } = {}) {
   const server = http.createServer(app.onRequest);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  return { db, sent, clock, base, config, close: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }) };
+  return { db, sent, clock, base, config, api: app.api, close: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }) };
 }
 
 // A pretend browser: remembers its login cookie between requests.
@@ -1563,4 +1563,26 @@ test('the Census lookup falls back to OpenStreetMap for parks only, never for a 
   asked.length = 0;
   assert.deepEqual(await geo.lookup('1 New Rd, Elk Grove, CA', { publicPlace: true }), { lat: 38.39, lng: -121.42 });
   assert.deepEqual(asked, ['geocoding.geo.census.gov', 'nominatim.openstreetmap.org']);
+});
+
+test('a new referee who gives an address when joining is located at once, and unfound addresses are retried automatically', async () => {
+  const geo = fakeGeocoder();
+  const w = await world({ geocoder: geo });
+  await w.boss.put('/api/venues', { venue: 'Cal Expo', address: '1 Park Rd' });
+  const invite = await w.boss.post('/api/invites', { name: 'New Ref', email: 'new@example.com' });
+  const token = invite.data.devLink.split('/invite/')[1];
+  const joined = await browser(w.base).call('POST', `/api/invites/${token}/accept`, { password: 'a long test password', address: 'near st' });
+  assert.equal(joined.status, 201);
+  const newId = w.db.prepare(`SELECT id FROM users WHERE email = 'new@example.com'`).get().id;
+  const near = (await w.boss.get(`/api/referees/${newId}/venues`)).data;
+  assert.equal(near.spot, 'ok', 'located as soon as they joined');
+  assert.equal(near.venues[0].name, 'Cal Expo', 'and already measured to every park');
+
+  geo.down = true;
+  await setAddress(w, w.people.alex, 'Alex M', 'near st');
+  geo.down = false;
+  assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).spot, 'unlocated');
+  assert.deepEqual(await w.api.retryLocations(), { tried: 1, found: 1 });
+  assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).spot, 'ok');
+  await w.close();
 });
