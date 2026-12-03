@@ -180,6 +180,29 @@ const dayText = (iso) => toDate(iso).toLocaleDateString('en-US', { weekday: 'sho
 const longDay = (iso) => toDate(iso).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 const byTime = (a, b) => a.date.localeCompare(b.date) || a.start - b.start;
 const teams = (game) => `${game.home} vs ${game.away}`;
+// An address that opens a small choice: Google Maps or Apple Maps. Whistle does not draw routes; the person's own map app does.
+const addressLink = (address, text) => (address ? `<button type="button" class="link-button" data-map="${esc(address)}" aria-haspopup="dialog">${esc(text === undefined ? address : text)}</button>` : '');
+function openMapChoice(address) {
+  let box = document.getElementById('map-choice');
+  if (!box) {
+    box = document.createElement('dialog');
+    box.id = 'map-choice';
+    box.className = 'map-choice';
+    box.setAttribute('aria-labelledby', 'map-choice-title');
+    document.body.appendChild(box);
+    box.addEventListener('click', (event) => { if (event.target === box || event.target.closest('[data-map-close]')) box.close(); });
+  }
+  const q = encodeURIComponent(address);
+  box.innerHTML = `<div class="stack"><h2 id="map-choice-title">Open in maps</h2><p>${esc(address)}</p>
+    <a class="btn btn-primary" href="https://www.google.com/maps/search/?api=1&query=${q}" target="_blank" rel="noopener" data-map-close>${icon('pin')}Google Maps<span class="sr-only"> (opens in a new tab)</span></a>
+    <a class="btn btn-secondary" href="https://maps.apple.com/?q=${q}" target="_blank" rel="noopener" data-map-close>${icon('pin')}Apple Maps<span class="sr-only"> (opens in a new tab)</span></a>
+    <button type="button" class="btn btn-ghost" data-map-close>Cancel</button></div>`;
+  box.showModal();
+}
+document.addEventListener('click', (event) => {
+  const trigger = event.target.closest('[data-map]');
+  if (trigger) openMapChoice(trigger.dataset.map);
+});
 // Distances are straight-line miles from the referee's home to the park, found from the saved addresses.
 const milesText = (m) => (m === null || m === undefined ? '' : m < 10 ? `${m.toFixed(1)} mi` : `${Math.round(m)} mi`);
 const SPOT_HELP = { none: 'No address has been added yet.', unlocated: 'This address could not be found on the map. Check the street, city and state, then save it again.' };
@@ -191,7 +214,7 @@ async function loadClosestParks(refId, holder, { limit = 6 } = {}) {
   if (data.spot !== 'ok') { holder.innerHTML = `<p class="muted">${esc(SPOT_HELP[data.spot])}</p>`; return; }
   const shown = data.venues.slice(0, limit);
   holder.innerHTML = (shown.length
-    ? `<ul class="people">${shown.map((v) => `<li class="person"><div><strong>${esc(v.name)}</strong><div class="caption">${esc(v.address)}${v.upcoming ? ` · ${v.upcoming} upcoming ${v.upcoming === 1 ? 'game' : 'games'}` : ''}</div></div><strong class="num">${milesText(v.miles)}</strong></li>`).join('')}</ul>`
+    ? `<ul class="people">${shown.map((v) => `<li class="person"><div><strong>${esc(v.name)}</strong><div class="caption">${addressLink(v.address)}${v.upcoming ? ` · ${v.upcoming} upcoming ${v.upcoming === 1 ? 'game' : 'games'}` : ''}</div></div><strong class="num">${milesText(v.miles)}</strong></li>`).join('')}</ul>`
     : '<p class="muted">No park has an address yet. Add park addresses in Settings.</p>')
     + (data.venues.length > limit ? `<p class="caption">Showing the ${limit} closest of ${data.venues.length} parks.</p>` : '')
     + (data.withoutAddress && shown.length ? `<p class="caption">${data.withoutAddress} ${data.withoutAddress === 1 ? 'park has' : 'parks have'} no address yet, so ${data.withoutAddress === 1 ? 'it is' : 'they are'} not listed. Add them in Settings.</p>` : '');

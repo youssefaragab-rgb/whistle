@@ -1,7 +1,7 @@
 // Referee: Home page.
 let mine = []; // { game, slot } for each game this referee has an offer or confirmation for
-// Opens the park in the person's own map app (Google Maps in a new tab). Whistle does not draw routes itself.
-const mapLink = (game) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(game.venueAddress || `${game.venue}, ${game.field || ''}`)}`;
+// Directions open a choice of Google Maps or Apple Maps, using the park's street address when it is known.
+const mapTarget = (game) => game.venueAddress || game.venue;
 
 async function load() {
   const { games } = await api.get('/api/my/games');
@@ -31,7 +31,7 @@ function render() {
         <div>${esc([next.game.level, place(next.game)].filter(Boolean).join(' · '))}</div>
         <div>$${next.slot.fee} as ${next.slot.role}${next.game.miles ? ` · ${next.game.miles} mi` : ''}</div>
         ${next.slot.conflict ? `<div>${esc(next.slot.conflict)}. Update your availability or tell your assignor.</div>` : ''}
-        <a class="btn btn-secondary" href="${mapLink(next.game)}" target="_blank" rel="noopener">${icon('pin')}Directions<span class="sr-only"> (opens Google Maps in a new tab)</span></a>
+        <button type="button" class="btn btn-secondary" data-map="${esc(mapTarget(next.game))}" aria-haspopup="dialog">${icon('pin')}Directions</button>
       </div>`
     : '<div class="card empty"><h3>No confirmed games yet</h3><p class="muted">Accept an offer and it shows here.</p></div>';
 

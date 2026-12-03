@@ -74,7 +74,7 @@ function renderParks() {
   $('#parks').innerHTML = shown.length
     ? `<div class="card table-wrap"><table><caption class="sr-only">Parks</caption>
         <thead><tr><th scope="col">Park</th><th scope="col">Address</th><th scope="col">Map</th><th scope="col">Upcoming games</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>${shown.map((p) => `<tr><th scope="row">${esc(p.name)}</th><td>${p.address ? esc(p.address) : '<span class="muted">Not added</span>'}</td><td><span class="chip ${PARK_STATUS[p.status][1]}">${PARK_STATUS[p.status][0]}</span></td><td>${p.upcoming}</td>
+        <tbody>${shown.map((p) => `<tr><th scope="row">${esc(p.name)}</th><td>${p.address ? addressLink(p.address) : '<span class="muted">Not added</span>'}</td><td><span class="chip ${PARK_STATUS[p.status][1]}">${PARK_STATUS[p.status][0]}</span></td><td>${p.upcoming}</td>
           <td class="right"><button type="button" class="btn btn-secondary" data-edit-park="${esc(p.name)}" aria-label="Edit address of ${esc(p.name)}">Address</button>
           ${p.status === 'ok' ? `<button type="button" class="btn btn-secondary" data-near-park="${esc(p.name)}" aria-label="Referees closest to ${esc(p.name)}">Closest referees</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
     : parks.length ? '<div class="card empty"><h2>No parks match</h2></div>'

@@ -359,3 +359,8 @@ dialog .dd-menu { left: 0; right: 0; min-width: 0; max-height: 260px; }
 .sort-arrow { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .4; }
 th[aria-sort="ascending"] .sort-arrow, th[aria-sort="descending"] .sort-arrow { opacity: 1; color: var(--brand-text); }
 th[aria-sort="ascending"], th[aria-sort="descending"] { color: var(--brand-ink); }
+/* An address that is a button: looks like a link, opens the Google / Apple Maps choice. */
+.link-button { display: inline; padding: 0; border: 0; background: none; color: var(--brand-text); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+.link-button:hover { color: var(--brand-hover); }
+dialog.map-choice { width: min(360px, calc(100% - 32px)); padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-200); color: var(--ink); box-shadow: var(--shadow-sheet); }
+dialog.map-choice::backdrop { background: color-mix(in srgb, var(--nav) 55%, transparent); }
