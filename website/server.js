@@ -4,6 +4,7 @@ const config = require('./src/config');
 const { open } = require('./src/db');
 const { createMailer } = require('./src/mail');
 const { createApp } = require('./src/app');
+const { createGeocoder } = require('./src/geocode');
 
 const db = open(path.join(config.dataDir, 'whistle.db'));
 require('./src/files').ensureDefaultFiles(db); // leagues that existed before the Files page get the starter files
@@ -18,7 +19,9 @@ function chooseMailer() {
 }
 const mail = chooseMailer();
 console.log(`[mail] driver: ${mail.driver}${mail.delivers ? ' (delivering real email)' : ' (messages are saved to a file, not delivered)'}`);
-const app = createApp({ db, config, mail });
+const geocoder = createGeocoder(config.geocoder);
+console.log(`[geocode] driver: ${geocoder.driver}`);
+const app = createApp({ db, config, mail, geocoder });
 
 const server = app.listen(config.port, config.host);
 server.on('listening', () => console.log(`Whistle is running at ${config.baseUrl} (database: ${path.join(config.dataDir, 'whistle.db')})`));

@@ -21,6 +21,8 @@ module.exports = {
   mailFrom: process.env.MAIL_FROM || '',
   mailReplyTo: process.env.MAIL_REPLY_TO || '',
   resendApiKey: process.env.RESEND_API_KEY || '',
+  // Address lookup for distances: "census" (free US Census service, no key) or "off". Home addresses are sent to the lookup service once each.
+  geocoder: process.env.GEOCODER || 'census',
   production: process.env.NODE_ENV === 'production',
   // Where the page files are. WHISTLE_PUBLIC lets a test copy of the pages be tried before it replaces the real ones.
   publicDir: path.resolve(process.env.WHISTLE_PUBLIC || path.join(__dirname, '..', 'public')),

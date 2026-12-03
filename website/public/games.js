@@ -74,11 +74,11 @@ async function openAssign(slotId) {
   try { data = await api.get(`/api/slots/${slotId}/candidates`); } catch (error) { return fail(error); }
   const people = data.candidates;
   const f = Filters.newCandidateFilters();
-  const card = (r) => `<li class="person"><div><h3>${esc(r.name)}</h3><div class="caption">${r.rating ? `<strong class="fit fit-${r.fit}">${FIT_TEXT[r.fit]}</strong> · ${esc(ratingText(r.rating))}` : '<strong class="fit fit-unrated">Not rated</strong>'} · ${esc(r.level || 'No level set')}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'} that day` : ''}</div>
+  const card = (r) => `<li class="person"><div><h3>${esc(r.name)}</h3><div class="caption">${r.rating ? `<strong class="fit fit-${r.fit}">${FIT_TEXT[r.fit]}</strong> · ${esc(ratingText(r.rating))}` : '<strong class="fit fit-unrated">Not rated</strong>'} · ${esc(r.level || 'No level set')}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'} that day` : ''} · ${r.miles === null ? '<span class="muted">distance unknown</span>' : `<strong class="num">${milesText(r.miles)} from the park</strong>`}</div>
       ${r.reason ? `<div class="error">Conflict: ${esc(r.reason)}</div>` : '<div class="caption free">Available</div>'}</div>
       ${r.reason ? '' : `<button type="button" class="btn btn-cta" data-offer="${r.id}" data-name="${esc(r.name)}">Offer game<span class="sr-only"> to ${esc(r.name)}</span></button>`}</li>`;
   const sheet = openSheet(`Assign ${slot.role}`, `${teams(game)} · ${dayText(game.date)}, ${clock(game.start)}`,
-    `<p class="caption">Available referees are listed first, then the best fit for this game${data.game.age ? ` (U${data.game.age}${data.game.top ? ', top league' : ''})` : ''} by rating. Fee: $${data.slot.fee}.</p>
+    `<p class="caption">Available referees are listed first, then the best fit for this game${data.game.age ? ` (U${data.game.age}${data.game.top ? ', top league' : ''})` : ''}, then who lives closest to the park, then rating. Fee: $${data.slot.fee}.</p>
     ${people.length ? `<form id="cand-filters" class="stack" novalidate aria-label="Filter referees">
           <label class="sr-only" for="c-query">Search by name</label><input class="input" id="c-query" name="query" type="search" placeholder="Search by name" autocomplete="off">
           <div class="dd-row">
@@ -218,6 +218,7 @@ async function openReferee(refId, fromSlotId = null) {
   const sheet = openSheet(r.name, `${r.level || 'No level set'} · ${ratingText(r.rating)}${r.active ? '' : ' · Inactive'}`, `
     <dl class="details">${detail('Email', r.email, `mailto:${encodeURI(r.email)}`)}${detail('Phone', r.phone, r.phone ? `tel:${r.phone.replace(/[^0-9+]/g, '')}` : '')}${detail('Address', r.address)}${detail('US Soccer ID', r.ussfId ? `${r.ussfId}${r.ussfCheckedAt ? ' (checked)' : ' (not checked)'}` : '')}</dl>
     <p class="caption">Contact details and address are added on the <a href="/referees">Referees page</a>.</p>
+    <div class="stack"><h3>Closest parks</h3><div id="closest-parks"></div></div>
     ${fromSlot ? `<button type="button" class="btn btn-secondary" id="unassign-here">Unassign from ${esc(teams(fromGame))}, ${fromSlot.role}</button>` : ''}
     <div class="stack"><div class="row between"><h3>Upcoming games (${assignments.length})</h3>
       ${assignments.length ? '<label class="check"><input type="checkbox" id="pick-all"> Select all</label>' : ''}</div>
@@ -228,6 +229,7 @@ async function openReferee(refId, fromSlotId = null) {
       <p class="caption" id="up-count" role="status"></p><div id="upcoming-list"></div>
       <button type="button" class="btn btn-secondary" id="unassign-picked" disabled>Unassign selected</button>`
         : '<p class="muted">No upcoming games.</p>'}</div>`);
+  loadClosestParks(refId, $('#closest-parks', sheet));
   const uf = Filters.newUpcomingFilters();
   const drawUpcoming = () => {
     if (!assignments.length) return;
@@ -320,7 +322,7 @@ async function openSuggest() {
   const draw = () => {
     const shown = shownIndexes();
     $('#pick-list', sheet).innerHTML = shown.length ? `<ul class="people">${shown.map((i) => { const p = picks[i]; return `<li class="person"><label class="check grow"><input type="checkbox" data-keep="${i}"${selected.has(i) ? ' checked' : ''} aria-label="Offer ${esc(p.role)} on ${esc(`${p.home} vs ${p.away}`)} to ${esc(p.name)}">
-        <span><strong>${esc(p.name)}</strong> <span class="caption">${esc(ratingText(p.rating))}${p.fit === 'stretch' ? ' · <strong class="fit fit-stretch">Stretch</strong>' : ''}</span><br>${p.role} · ${esc(`${p.home} vs ${p.away}`)}<br>
+        <span><strong>${esc(p.name)}</strong> <span class="caption">${esc(ratingText(p.rating))}${p.fit === 'stretch' ? ' · <strong class="fit fit-stretch">Stretch</strong>' : ''}${p.miles === null || p.miles === undefined ? '' : ` · ${milesText(p.miles)} from the park`}</span><br>${p.role} · ${esc(`${p.home} vs ${p.away}`)}<br>
         <span class="caption">${dayText(p.date)}, ${clock(p.start)} · ${esc([p.level, p.venue, p.field].filter(Boolean).join(' · '))}</span></span></label></li>`; }).join('')}</ul>`
       : '<p class="muted">No suggestions match these filters.</p>';
     const kept = shown.filter((i) => selected.has(i)).length;

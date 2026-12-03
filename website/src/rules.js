@@ -94,5 +94,11 @@ function fitFor(rating, role, level) {
 const gamePriority = (level) => (level.top ? 100 : 0) + (level.age ?? 19);
 const FIT_ORDER = { fit: 0, stretch: 1, unrated: 2, no: 3 };
 
+// How close a referee lives to the park, in three steps: near (0 to 10 miles), middle (up to 25) and far or unknown.
+// Used to rank referees who suit a game equally well. Change the numbers here to change what counts as near.
+const NEAR_MILES = 10;
+const FAR_MILES = 25;
+const distanceBand = (miles) => (miles === null || miles === undefined ? 2 : miles <= NEAR_MILES ? 0 : miles <= FAR_MILES ? 1 : 2);
+
 module.exports = {
-  RATINGS, REF_LEVELS, cleanUssfId, parseLevel, fitFor, gamePriority, FIT_ORDER, GAME_LENGTH, ALL_DAY, FEES, clock, blocker, checkAvailability, checkSettings, isDate };
+  RATINGS, REF_LEVELS, cleanUssfId, parseLevel, fitFor, gamePriority, FIT_ORDER, NEAR_MILES, FAR_MILES, distanceBand, GAME_LENGTH, ALL_DAY, FEES, clock, blocker, checkAvailability, checkSettings, isDate };

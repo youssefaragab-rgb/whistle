@@ -11,13 +11,13 @@ const { createMailer, offerEmail } = require('../src/mail');
 const PASSWORD = 'a long test password';
 const publicDir = path.resolve(process.env.WHISTLE_PUBLIC || path.join(__dirname, '..', 'public'));
 
-async function start() {
+async function start({ geocoder } = {}) {
   const clock = { t: Date.parse('2026-12-01T12:00:00Z') };
   const db = open(':memory:');
   const sent = [];
   const mail = { driver: 'outbox', delivers: false, async send(message) { sent.push(message); } };
   const config = { baseUrl: 'http://test', secureCookies: false, trustProxy: false, publicDir };
-  const app = createApp({ db, config, mail, now: () => clock.t });
+  const app = createApp({ db, config, mail, geocoder, now: () => clock.t });
   const server = http.createServer(app.onRequest);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -49,8 +49,8 @@ const api = (b) => ({
 });
 
 // A league with one assignor, two referees and a game on 2026-12-05 at 4:30 PM.
-async function world() {
-  const s = await start();
+async function world(options) {
+  const s = await start(options);
   const leagueId = admin.createLeague(s.db, 'Capital League');
   const people = {
     assignor: admin.createUser(s.db, { leagueId, email: 'boss@example.com', name: 'Boss', role: 'assignor', password: PASSWORD }),
@@ -1393,5 +1393,159 @@ test('a referee\'s license level is one of the US Soccer levels, and the US Socc
   assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).ussfId, '2000123456789013');
   const alex = await w.login('alex@example.com');
   assert.equal((await alex.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', ussfChecked: true, ussfId: '2000123456789013' })).status, 403, 'referees cannot mark themselves checked');
+  await w.close();
+});
+
+/* ---------- distances: where referees live and where the parks are ---------- */
+const { milesBetween } = require('../src/geocode');
+const { distanceBand } = require('../src/rules');
+
+// A pretend address service. It knows a few addresses (matched by the text) and counts how often it is asked.
+function fakeGeocoder() {
+  const known = new Map([
+    ['1 Park Rd', { lat: 38.60, lng: -121.40 }], // Cal Expo, the park
+    ['near st', { lat: 38.61, lng: -121.41 }], // about 1 mile from the park
+    ['middle st', { lat: 38.75, lng: -121.40 }], // about 10 miles
+    ['far st', { lat: 38.95, lng: -121.40 }], // about 24 miles
+    ['very far st', { lat: 39.40, lng: -121.40 }], // about 55 miles
+  ]);
+  const geo = { driver: 'fake', asked: [], down: false, known,
+    async lookup(address) {
+      geo.asked.push(address);
+      if (geo.down) throw new Error('the service is down');
+      return known.get(address) || null;
+    } };
+  return geo;
+}
+const setAddress = (w, id, name, address) => w.boss.put(`/api/referees/${id}`, { name, address });
+
+test('distance in miles is straight-line, rounded to a tenth, and the near / middle / far steps', () => {
+  assert.equal(milesBetween({ lat: 38.60, lng: -121.40 }, { lat: 38.60, lng: -121.40 }), 0);
+  const sacToSf = milesBetween({ lat: 38.58, lng: -121.49 }, { lat: 37.77, lng: -122.42 });
+  assert.ok(sacToSf > 75 && sacToSf < 82, `Sacramento to San Francisco is about 80 miles, got ${sacToSf}`);
+  assert.equal(milesBetween(null, { lat: 1, lng: 1 }), null);
+  assert.equal(milesBetween({ lat: 1, lng: 1 }, { lat: null, lng: 2 }), null);
+  assert.deepEqual([0, 10, 10.1, 25, 25.1, null].map(distanceBand), [0, 0, 1, 1, 2, 2]);
+});
+
+test('an address is found once, saved, and the distance to each park follows from it', async () => {
+  const geo = fakeGeocoder();
+  const w = await world({ geocoder: geo });
+  const saved = await setAddress(w, w.people.alex, 'Alex M', 'near st');
+  assert.equal(saved.data.referee.spot, 'ok');
+  assert.equal(geo.asked.length, 1);
+  await setAddress(w, w.people.alex, 'Alex M', 'near st'); // saved again with the same address
+  assert.equal(geo.asked.length, 1, 'an address that has not changed is not looked up again');
+  assert.equal((await w.boss.put('/api/venues', { venue: 'Cal Expo', address: '1 Park Rd' })).data.venue.status, 'ok');
+  await setAddress(w, w.people.dana, 'Dana L', 'far st');
+
+  const near = (await w.boss.get(`/api/referees/${w.people.alex}/venues`)).data;
+  assert.equal(near.spot, 'ok');
+  assert.equal(near.venues[0].name, 'Cal Expo');
+  assert.ok(near.venues[0].miles > 0.5 && near.venues[0].miles < 1.5, `about a mile, got ${near.venues[0].miles}`);
+
+  const byPark = (await w.boss.post('/api/venues/referees', { venue: 'Cal Expo' })).data;
+  assert.deepEqual(byPark.referees.map((r) => r.name), ['Alex M', 'Dana L'], 'nearest first');
+  assert.ok(byPark.referees[1].miles > 20 && byPark.referees[1].miles < 28);
+  assert.equal(byPark.withoutAddress, 0);
+  await w.close();
+});
+
+test('an address that cannot be found still saves, and a retry finds it once it is fixed or the service is back', async () => {
+  const geo = fakeGeocoder();
+  const w = await world({ geocoder: geo });
+  const typo = await setAddress(w, w.people.alex, 'Alex M', 'nere st');
+  assert.equal(typo.status, 200, 'the person is saved even though the address was not found');
+  assert.equal(typo.data.referee.spot, 'unlocated');
+  assert.equal(typo.data.referee.address, 'nere st');
+  assert.deepEqual((await w.boss.get(`/api/referees/${w.people.alex}/venues`)).data.venues, []);
+  geo.known.set('nere st', { lat: 38.61, lng: -121.41 });
+  await w.boss.put('/api/venues', { venue: 'Cal Expo', address: '1 Park Rd' });
+  const retry = await w.boss.post('/api/geocode/retry');
+  assert.deepEqual(retry.data, { tried: 1, found: 1 });
+  assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).spot, 'ok');
+
+  geo.down = true;
+  const down = await setAddress(w, w.people.dana, 'Dana L', 'far st');
+  assert.equal(down.status, 200, 'a service that is down never stops a save');
+  assert.equal(down.data.referee.spot, 'unlocated');
+  geo.down = false;
+  assert.deepEqual((await w.boss.post('/api/geocode/retry')).data, { tried: 1, found: 1 });
+  assert.equal((await setAddress(w, w.people.dana, 'Dana L', '')).data.referee.spot, 'none', 'clearing an address clears the spot');
+  await w.close();
+});
+
+test('the Assign list shows miles, and among equally suited referees the nearer one comes first', async () => {
+  const geo = fakeGeocoder();
+  const w = await world({ geocoder: geo });
+  await w.boss.put('/api/venues', { venue: 'Cal Expo', address: '1 Park Rd' });
+  const veryFar = await rated(w, 'far@example.com', 'Far Fred', 100);
+  const nowhere = await rated(w, 'none@example.com', 'No Address', 100);
+  const near = await rated(w, 'near@example.com', 'Near Nick', 150);
+  await rated(w, 'x@example.com', 'X', 100); // keeps ids moving
+  await setAddress(w, veryFar, 'Far Fred', 'very far st');
+  await setAddress(w, near, 'Near Nick', 'near st');
+  const list = (await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`)).data.candidates.filter((c) => [veryFar, nowhere, near].includes(c.id));
+  assert.deepEqual(list.map((c) => c.name), ['Near Nick', 'Far Fred', 'No Address'], 'near beats a better rating; far and unknown keep their rating order, then miles');
+  assert.ok(list[0].miles < 2);
+  assert.ok(list[1].miles > 50);
+  assert.equal(list[2].miles, null, 'a referee with no located address shows no miles');
+  assert.ok(!JSON.stringify(list).includes('"lat"'), 'exact coordinates are not sent to the page');
+  await w.close();
+});
+
+test('Suggest assignments prefers the nearer referee and reports the miles', async () => {
+  const geo = fakeGeocoder();
+  const w = await world({ geocoder: geo });
+  await w.boss.put('/api/venues', { venue: 'Cal Expo', address: '1 Park Rd' });
+  const farTop = await rated(w, 'far@example.com', 'Far Fred', 100);
+  const nearTop = await rated(w, 'near@example.com', 'Near Nick', 100);
+  await setAddress(w, farTop, 'Far Fred', 'very far st');
+  await setAddress(w, nearTop, 'Near Nick', 'near st');
+  const picks = (await w.boss.post('/api/assign/suggest')).data.picks;
+  const center = picks.find((p) => p.gameId === w.game.id && p.role === 'CR');
+  assert.equal(center.name, 'Near Nick');
+  assert.ok(center.miles < 2);
+  await w.close();
+});
+
+test('venues and distances never cross leagues, and only the assignor manages them', async () => {
+  const geo = fakeGeocoder();
+  const w = await world({ geocoder: geo });
+  await w.boss.put('/api/venues', { venue: 'Cal Expo', address: '1 Park Rd' });
+  await setAddress(w, w.people.alex, 'Alex M', 'near st');
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Boss Two', role: 'assignor', password: PASSWORD });
+  const outsider = admin.createUser(w.db, { leagueId: otherLeague, email: 'out@example.com', name: 'Out Sider', role: 'referee', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  assert.deepEqual((await boss2.get('/api/venues')).data.venues, [], 'another league sees none of these venues');
+  assert.equal((await boss2.get(`/api/referees/${w.people.alex}/venues`)).status, 404, 'cannot look up another league\'s referee');
+  assert.equal((await boss2.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', address: 'far st' })).status, 404);
+  const theirs = (await boss2.post('/api/venues/referees', { venue: 'Cal Expo' })).data;
+  assert.deepEqual(theirs.referees, [], 'the same venue name in another league has no one near it');
+  await boss2.put('/api/venues', { venue: 'Cal Expo', address: 'far st' });
+  assert.equal((await w.boss.get('/api/venues')).data.venues.find((v) => v.name === 'Cal Expo').address, '1 Park Rd', 'another league cannot change our venue');
+  assert.equal((await w.boss.post('/api/venues/referees', { venue: 'Cal Expo' })).data.referees[0].name, 'Alex M');
+  void outsider;
+
+  const alex = await w.login('alex@example.com');
+  for (const [method, url] of [['get', '/api/venues'], ['put', '/api/venues'], ['post', '/api/geocode/retry'], ['post', '/api/venues/referees'], ['get', `/api/referees/${w.people.alex}/venues`]]) {
+    assert.equal((await alex[method](url, ...(method === 'get' ? [] : [{ venue: 'x', address: 'y' }]))).status, 403, `${method} ${url}`);
+  }
+  await w.close();
+});
+
+test('a referee can enter their own address; the map link for a park is only available once the park has an address', async () => {
+  const geo = fakeGeocoder();
+  const w = await world({ geocoder: geo });
+  const alex = await w.login('alex@example.com');
+  assert.deepEqual((await alex.get('/api/my/address')).data, { address: '', spot: 'none' });
+  const put = await alex.put('/api/my/address', { address: 'near st' });
+  assert.deepEqual(put.data, { address: 'near st', spot: 'ok' });
+  assert.equal((await alex.put('/api/my/address', { address: 'x'.repeat(201) })).status, 400);
+  assert.equal((await w.boss.put('/api/my/address', { address: 'near st' })).status, 403);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].venueAddress, '');
+  await w.boss.put('/api/venues', { venue: 'cal expo', address: '1 Park Rd' });
+  assert.equal((await w.boss.get('/api/games')).data.games[0].venueAddress, '1 Park Rd', 'venue names match whatever the capital letters');
   await w.close();
 });

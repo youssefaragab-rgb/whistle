@@ -5,6 +5,7 @@ const rules = require('./rules');
 const schedule = require('./schedule');
 const { HttpError, sendJson, readJson } = require('./http');
 const { transaction } = require('./db');
+const { offGeocoder, milesBetween } = require('./geocode');
 const { inviteEmail, offerEmail, resetEmail, unassignedEmail, gameChangedEmail, stillAssignedEmail } = require('./mail');
 
 const INVITE_DAYS = 7;
@@ -12,7 +13,7 @@ const OFFER_LINK_DAYS = 7;
 const UNDO_SECONDS = 60;
 const ROLE_ORDER = "CASE s.role WHEN 'CR' THEN 1 WHEN 'AR1' THEN 2 ELSE 3 END";
 
-function createApi({ db, config, mail, now = () => Date.now() }) {
+function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Date.now() }) {
   const loginLimiter = auth.createLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
   const loginIpLimiter = auth.createLimiter({ limit: 40, windowMs: 15 * 60 * 1000 });
   const inviteLimiter = auth.createLimiter({ limit: 30, windowMs: 15 * 60 * 1000 });
@@ -115,13 +116,14 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
       if (!held.has(userId)) held.set(userId, heldGames(userId));
       return held.get(userId);
     };
+    const venueAddress = new Map(db.prepare(`SELECT name, address FROM venues WHERE league_id = ? AND address <> ''`).all(leagueId).map((v) => [v.name.toLowerCase(), v.address]));
     const view = [];
     for (const game of games) {
       const mine = slots.filter((s) => s.game_id === game.id);
       if (onlyUserId && !mine.some((s) => s.user_id === onlyUserId && s.status !== 'open')) continue;
       view.push({
         id: game.id, date: game.date, start: game.start_min, home: game.home, away: game.away, level: game.level,
-        venue: game.venue, field: game.field, miles: game.miles, length: game.length_min,
+        venue: game.venue, venueAddress: venueAddress.get(game.venue.toLowerCase()) || '', field: game.field, miles: game.miles, length: game.length_min,
         preset: game.preset_id ? { id: game.preset_id, name: game.preset_name } : null,
         slots: mine.filter((s) => !onlyUserId || s.user_id === onlyUserId).map((s) => {
           const conflict = s.user_id && s.status !== 'open'
@@ -297,13 +299,111 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
 
   /* ---------- referees (assignor) ---------- */
   const refereeInLeague = (refId, leagueId) => {
-    const person = db.prepare(`SELECT id, name, email, level, phone, address, rating, ussf_id, ussf_checked_at, active FROM users WHERE id = ? AND league_id = ? AND role = 'referee'`).get(id(refId), leagueId);
+    const person = db.prepare(`SELECT id, name, email, level, phone, address, rating, ussf_id, ussf_checked_at, active, lat, lng, geo_address FROM users WHERE id = ? AND league_id = ? AND role = 'referee'`).get(id(refId), leagueId);
     if (!person) throw new HttpError(404, 'That referee was not found.');
     return person;
   };
   const refereeView = (person) => ({
-    id: person.id, name: person.name, email: person.email, level: person.level, phone: person.phone, address: person.address, rating: person.rating, ussfId: person.ussf_id, ussfCheckedAt: person.ussf_checked_at, active: Boolean(person.active),
+    id: person.id, name: person.name, email: person.email, level: person.level, phone: person.phone, address: person.address, spot: spotStatus(person), rating: person.rating, ussfId: person.ussf_id, ussfCheckedAt: person.ussf_checked_at, active: Boolean(person.active),
     holds: db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status <> 'open'`).get(person.id).n,
+  });
+
+  /* ---------- where people and parks are (distances) ---------- */
+  // 'none' = no address yet, 'ok' = the address has been found on the map, 'unlocated' = an address that could not be found (yet).
+  const spotStatus = (row) => (!row.address ? 'none' : row.lat !== null && row.lat !== undefined && row.geo_address === row.address ? 'ok' : 'unlocated');
+  const spotOf = (row) => (row && spotStatus(row) === 'ok' ? { lat: row.lat, lng: row.lng } : null);
+  const tryLookup = async (address) => {
+    try { return await geocoder.lookup(address); } catch (error) { console.error(`[geocode] a lookup failed: ${error.message}`); return null; }
+  };
+  async function locateUser(userId) {
+    const row = db.prepare('SELECT address, lat, lng, geo_address FROM users WHERE id = ?').get(userId);
+    if (!row.address) { db.prepare(`UPDATE users SET lat = NULL, lng = NULL, geo_address = '' WHERE id = ?`).run(userId); return 'none'; }
+    if (spotStatus(row) === 'ok') return 'ok';
+    const spot = await tryLookup(row.address);
+    db.prepare('UPDATE users SET lat = ?, lng = ?, geo_address = ? WHERE id = ? AND address = ?').run(spot ? spot.lat : null, spot ? spot.lng : null, spot ? row.address : '', userId, row.address);
+    return spot ? 'ok' : 'unlocated';
+  }
+  async function locateVenue(venueId) {
+    const row = db.prepare('SELECT address, lat, lng, geo_address FROM venues WHERE id = ?').get(venueId);
+    if (!row.address) { db.prepare(`UPDATE venues SET lat = NULL, lng = NULL, geo_address = '' WHERE id = ?`).run(venueId); return 'none'; }
+    if (spotStatus(row) === 'ok') return 'ok';
+    const spot = await tryLookup(row.address);
+    db.prepare('UPDATE venues SET lat = ?, lng = ?, geo_address = ? WHERE id = ? AND address = ?').run(spot ? spot.lat : null, spot ? spot.lng : null, spot ? row.address : '', venueId, row.address);
+    return spot ? 'ok' : 'unlocated';
+  }
+  const venueRow = (leagueId, name) => db.prepare('SELECT * FROM venues WHERE league_id = ? AND name = ? COLLATE NOCASE').get(leagueId, name);
+  const venueSpot = (leagueId, name) => spotOf(venueRow(leagueId, name));
+
+  // Every venue the league has: the ones with a saved address, plus any venue named on a game that has no address yet.
+  function venueList(leagueId) {
+    const found = new Map();
+    for (const v of db.prepare('SELECT * FROM venues WHERE league_id = ?').all(leagueId)) found.set(v.name.toLowerCase(), { name: v.name, address: v.address, status: spotStatus(v), spot: spotOf(v), upcoming: 0, games: 0 });
+    const today = todayText();
+    for (const g of db.prepare('SELECT venue, date FROM games WHERE league_id = ?').all(leagueId)) {
+      const key = g.venue.toLowerCase();
+      if (!found.has(key)) found.set(key, { name: g.venue, address: '', status: 'none', spot: null, upcoming: 0, games: 0 });
+      const entry = found.get(key);
+      entry.games += 1;
+      if (g.date >= today) entry.upcoming += 1;
+    }
+    return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  route('GET', '/api/venues', 'assignor', async ({ user }) => ({ venues: venueList(user.league_id).map(({ spot, ...v }) => v) }));
+
+  // Saves a venue's street address (creating the venue if it is only named on games so far) and finds it on the map.
+  route('PUT', '/api/venues', 'assignor', async ({ body, user }) => {
+    const name = text(body.venue ?? body.name, 'Venue', { max: 60 });
+    const address = text(body.address, 'Address', { max: 200, optional: true });
+    const existing = venueRow(user.league_id, name);
+    if (existing) db.prepare('UPDATE venues SET address = ? WHERE id = ?').run(address, existing.id);
+    else db.prepare('INSERT INTO venues (league_id, name, address) VALUES (?, ?, ?)').run(user.league_id, name, address);
+    const row = venueRow(user.league_id, name);
+    const status = await locateVenue(row.id);
+    return { venue: { name: row.name, address, status } };
+  });
+
+  // Tries again for every address that could not be found (a typo that was fixed, or the lookup service was down).
+  route('POST', '/api/geocode/retry', 'assignor', async ({ user }) => {
+    const people = db.prepare(`SELECT id FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND address <> '' AND (lat IS NULL OR geo_address <> address) LIMIT 100`).all(user.league_id);
+    const venues = db.prepare(`SELECT id FROM venues WHERE league_id = ? AND address <> '' AND (lat IS NULL OR geo_address <> address) LIMIT 100`).all(user.league_id);
+    let found = 0;
+    for (const p of people) if (await locateUser(p.id) === 'ok') found += 1;
+    for (const v of venues) if (await locateVenue(v.id) === 'ok') found += 1;
+    return { tried: people.length + venues.length, found };
+  });
+
+  // The parks closest to one referee, nearest first, with the straight-line miles from their home.
+  route('GET', '/api/referees/:id/venues', 'assignor', async ({ params, user }) => {
+    const person = refereeInLeague(params.id, user.league_id);
+    const home = spotOf(person);
+    const all = venueList(user.league_id);
+    const venues = home ? all.filter((v) => v.spot).map((v) => ({ name: v.name, address: v.address, upcoming: v.upcoming, miles: milesBetween(home, v.spot) }))
+      .sort((a, b) => a.miles - b.miles || a.name.localeCompare(b.name)) : [];
+    return { spot: spotStatus(person), venues, withoutAddress: all.filter((v) => !v.spot).length };
+  });
+
+  // The referees living closest to one park, nearest first.
+  route('POST', '/api/venues/referees', 'assignor', async ({ body, user }) => {
+    const name = text(body.venue, 'Venue', { max: 60 });
+    const venue = venueRow(user.league_id, name);
+    const spot = spotOf(venue);
+    const people = db.prepare(`SELECT id, name, level, rating, address, lat, lng, geo_address FROM users WHERE league_id = ? AND role = 'referee' AND active = 1`).all(user.league_id);
+    const referees = people.map((p) => ({ id: p.id, name: p.name, level: p.level, rating: p.rating, miles: milesBetween(spot, spotOf(p)) }));
+    return { spot: venue ? spotStatus(venue) : 'none', address: venue ? venue.address : '',
+      referees: referees.filter((r) => r.miles !== null).sort((a, b) => a.miles - b.miles || a.name.localeCompare(b.name)),
+      withoutAddress: referees.filter((r) => r.miles === null).length };
+  });
+
+  // A referee's own address (they can enter it themselves; the assignor can too).
+  route('GET', '/api/my/address', 'referee', async ({ user }) => {
+    const row = db.prepare('SELECT address, lat, geo_address FROM users WHERE id = ?').get(user.id);
+    return { address: row.address, spot: spotStatus(row) };
+  });
+  route('PUT', '/api/my/address', 'referee', async ({ body, user }) => {
+    const address = text(body.address, 'Address', { max: 200, optional: true });
+    db.prepare('UPDATE users SET address = ? WHERE id = ?').run(address, user.id);
+    return { address, spot: await locateUser(user.id) };
   });
 
   route('PUT', '/api/referees/:id', 'assignor', async ({ params, body, user }) => {
@@ -335,6 +435,7 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     if (rating !== null && !rules.RATINGS.includes(rating)) throw new HttpError(400, 'Choose a rating from 100 to 400, or leave it empty.');
     db.prepare('UPDATE users SET name = ?, level = ?, phone = ?, address = ?, rating = ?, ussf_id = ?, ussf_checked_at = ? WHERE id = ?')
       .run(name, level, phone, address, rating, ussfId, checkedAt, person.id);
+    await locateUser(person.id); // a new or changed address is looked up now; if that fails the person is still saved
     return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
   });
 
@@ -368,7 +469,7 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   });
 
   route('GET', '/api/referees', 'assignor', async ({ user }) => ({
-    referees: db.prepare(`SELECT id, name, email, level, phone, address, rating, ussf_id, ussf_checked_at, active FROM users WHERE league_id = ? AND role = 'referee' ORDER BY active DESC, name`).all(user.league_id)
+    referees: db.prepare(`SELECT id, name, email, level, phone, address, rating, ussf_id, ussf_checked_at, active, lat, lng, geo_address FROM users WHERE league_id = ? AND role = 'referee' ORDER BY active DESC, name`).all(user.league_id)
       .map(refereeView),
     invites: db.prepare(`SELECT id, name, email, role, expires_at AS expiresAt FROM invites
       WHERE league_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id DESC`).all(user.league_id, now()),
@@ -579,20 +680,22 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   });
 
   // Referees who could take a slot, best first: free people before clashing ones, then how well their rating suits the game,
-  // then the better rating (lower number), then the lighter day. The assignor can still offer to anyone who is free.
+  // then how close they live to the park (near, middle, far or unknown), then the better rating (lower number), then the lighter day. The assignor can still offer to anyone who is free.
   route('GET', '/api/slots/:id/candidates', 'assignor', async ({ params, user }) => {
     const slot = slotForLeague(id(params.id), user.league_id);
     const game = gameById(slot.game_id);
     const level = rules.parseLevel(game.level);
-    const people = db.prepare(`SELECT id, name, level, rating FROM users WHERE league_id = ? AND role = 'referee' AND active = 1
+    const people = db.prepare(`SELECT id, name, level, rating, address, lat, lng, geo_address FROM users WHERE league_id = ? AND role = 'referee' AND active = 1
       AND id NOT IN (SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL AND id <> ?)`).all(user.league_id, game.id, slot.id);
-    const candidates = people.map((person) => {
+    const park = venueSpot(user.league_id, game.venue);
+    const candidates = people.map(({ address, lat, lng, geo_address: geoAddress, ...person }) => {
       const held = heldGames(person.id);
-      return { ...person, fit: person.rating ? rules.fitFor(person.rating, slot.role, level) : 'unrated',
+      return { ...person, miles: milesBetween(park, spotOf({ address, lat, lng, geo_address: geoAddress })), fit: person.rating ? rules.fitFor(person.rating, slot.role, level) : 'unrated',
         reason: rules.blocker({ game, otherGames: held, availability: availabilityFor(person.id, game.date) }),
         gamesThatDay: held.filter((g) => g.date === game.date).length };
     }).sort((a, b) => Boolean(a.reason) - Boolean(b.reason) || rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit]
-      || (a.rating ?? 999) - (b.rating ?? 999) || a.gamesThatDay - b.gamesThatDay || a.name.localeCompare(b.name));
+      || rules.distanceBand(a.miles) - rules.distanceBand(b.miles)
+      || (a.rating ?? 999) - (b.rating ?? 999) || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.gamesThatDay - b.gamesThatDay || a.name.localeCompare(b.name));
     return { slot: { id: slot.id, role: slot.role, fee: feesOf(game)[slot.role] }, game: { level: game.level, age: level.age, top: level.top }, candidates };
   });
 
@@ -626,12 +729,13 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
   /* ---------- suggest assignments (assignor) ---------- */
   // Fills the open slots of upcoming games on paper only, following the rating guide: the biggest games first (top leagues, then
   // the oldest ages), each given the best-rated free referee whose rating suits it. Nothing is offered until the assignor says so.
-  // Referees with no rating are left out, and a "stretch" pick is only used when nobody fits. Distance is not used yet.
+  // Referees with no rating are left out, and a "stretch" pick is only used when nobody fits. Among equally suitable referees the one living closer to the park wins.
   route('POST', '/api/assign/suggest', 'assignor', async ({ user }) => {
     const games = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date >= ?`).all(user.league_id, todayText())
       .map((game) => ({ game, level: rules.parseLevel(game.level) }))
       .sort((a, b) => rules.gamePriority(b.level) - rules.gamePriority(a.level) || a.game.date.localeCompare(b.game.date) || a.game.start_min - b.game.start_min || a.game.id - b.game.id);
-    const referees = db.prepare(`SELECT id, name, rating FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND rating IS NOT NULL`).all(user.league_id);
+    const referees = db.prepare(`SELECT id, name, rating, address, lat, lng, geo_address FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND rating IS NOT NULL`).all(user.league_id)
+      .map(({ address, lat, lng, geo_address: geoAddress, ...r }) => ({ ...r, spot: spotOf({ address, lat, lng, geo_address: geoAddress }) }));
     const unrated = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND rating IS NULL`).get(user.league_id).n;
     const held = new Map(referees.map((r) => [r.id, heldGames(r.id)])); // grows as suggestions are made, so one person is not double-booked
     const roleOrder = { CR: 0, AR1: 1, AR2: 2 };
@@ -640,16 +744,17 @@ function createApi({ db, config, mail, now = () => Date.now() }) {
     for (const { game, level } of games) {
       const slots = db.prepare(`SELECT * FROM slots WHERE game_id = ? AND status = 'open'`).all(game.id).sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
       const onGame = new Set(db.prepare('SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL').all(game.id).map((r) => r.user_id));
+      const park = venueSpot(user.league_id, game.venue);
       for (const slot of slots) {
         const options = referees.filter((r) => !onGame.has(r.id))
-          .map((r) => ({ r, fit: rules.fitFor(r.rating, slot.role, level), mine: held.get(r.id) }))
+          .map((r) => ({ r, fit: rules.fitFor(r.rating, slot.role, level), mine: held.get(r.id), miles: milesBetween(park, r.spot) }))
           .filter((o) => o.fit === 'fit' || o.fit === 'stretch')
           .filter((o) => !rules.blocker({ game, otherGames: o.mine, availability: availabilityFor(o.r.id, game.date) }))
-          .sort((a, b) => rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit] || a.r.rating - b.r.rating
-            || a.mine.filter((g) => g.date === game.date).length - b.mine.filter((g) => g.date === game.date).length || a.mine.length - b.mine.length || a.r.name.localeCompare(b.r.name));
+          .sort((a, b) => rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit] || rules.distanceBand(a.miles) - rules.distanceBand(b.miles) || a.r.rating - b.r.rating
+            || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.mine.filter((g) => g.date === game.date).length - b.mine.filter((g) => g.date === game.date).length || a.mine.length - b.mine.length || a.r.name.localeCompare(b.r.name));
         const best = options[0];
         if (!best) { unfilled.push({ slotId: slot.id, gameId: game.id, role: slot.role }); continue; }
-        picks.push({ slotId: slot.id, gameId: game.id, role: slot.role, userId: best.r.id, name: best.r.name, rating: best.r.rating, fit: best.fit,
+        picks.push({ slotId: slot.id, gameId: game.id, role: slot.role, userId: best.r.id, name: best.r.name, rating: best.r.rating, fit: best.fit, miles: best.miles,
           home: game.home, away: game.away, date: game.date, start: game.start_min, level: game.level, venue: game.venue, field: game.field });
         best.mine.push(game);
         onGame.add(best.r.id);

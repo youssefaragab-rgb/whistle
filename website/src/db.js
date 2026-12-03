@@ -129,6 +129,21 @@ const MIGRATIONS = [
    ALTER TABLE games ADD COLUMN preset_id INTEGER REFERENCES presets(id);
    ALTER TABLE users ADD COLUMN ussf_id TEXT NOT NULL DEFAULT '';
    ALTER TABLE users ADD COLUMN ussf_checked_at INTEGER;`,
+  // 9: where venues and referees are (for distances). geo_address is the address text the saved spot was found for,
+  // so a changed address is noticed and looked up again.
+  `CREATE TABLE venues (
+     id INTEGER PRIMARY KEY,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     name TEXT NOT NULL,
+     address TEXT NOT NULL DEFAULT '',
+     lat REAL,
+     lng REAL,
+     geo_address TEXT NOT NULL DEFAULT ''
+   );
+   CREATE UNIQUE INDEX venues_by_name ON venues (league_id, name COLLATE NOCASE);
+   ALTER TABLE users ADD COLUMN lat REAL;
+   ALTER TABLE users ADD COLUMN lng REAL;
+   ALTER TABLE users ADD COLUMN geo_address TEXT NOT NULL DEFAULT '';`,
 ];
 
 function open(file) {

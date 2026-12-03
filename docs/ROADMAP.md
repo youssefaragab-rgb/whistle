@@ -40,13 +40,14 @@
 - Referee ratings (Phase 2, step 4): the assignor sets each referee's rating, 100 to 400, in Manage on the Referees page. The Assign list is ranked (free, then best fit, then better rating, then lighter day). Games has a Suggest assignments button: it fills open slots of upcoming games on paper, biggest games first, and the assignor reviews and offers only what they keep. Referees with no rating are left out of suggestions.
 - Game presets: the assignor makes named presets on the Settings page (a game length and pay for Center, AR 1 and AR 2, for example U15 High Level and U15 Base) and picks one when adding or editing a game, or in a Preset column of an imported schedule. A game with no preset uses the league's default length and pay. Pay is still locked when a referee is offered a game. A preset that games use cannot be deleted. Clashes now use each game's own length (two games clash when their times overlap). The preset is the place to add other per-game settings later.
 - Referees have a US Soccer license level (Grassroots, Regional, State, National, Pro, FIFA), a US Soccer ID, and a "license checked" mark set by the assignor. The rating selector is now a row of buttons showing only the number.
+- Distances (`src/geocode.js`, migration 9): referees (assignor or the referee on Home) and parks (Settings > Parks) get a street address; Whistle finds it once with the US Census lookup (`GEOCODER=census`, no key; home addresses are sent to that service once each) and saves the spot, so distances are calculated locally afterwards. The Assign list and Suggest assignments show miles from the park and, among equally suitable referees, prefer near (0 to 10 mi), then middle (to 25), then far or unknown (`NEAR_MILES` / `FAR_MILES` in `rules.js`). A referee's profile lists their closest parks; each park lists the referees who live closest. Referees' Directions link opens the park's address in Google Maps.
 - Filters on every list (all in `website/public/filters.js`, tested without a browser). Each filter is a small button that opens a menu: click an option to tick it, click again to untick it; long lists (location, referee) open as a search box. Games (the status chips and search are always shown; a blue Filters button opens a menu with date range and Today / This weekend / Next 7 days, start time, location (search), age, gender, top league or standard, staffing (needs referees, a Center or an assistant, fully staffed, no one assigned), referee on the game, distance) with removable chips and a live count; Referees (search, status, rating, license level, US Soccer ID checked, has games; every column header sorts: click once for ascending, again for descending, a third time for no sort); the Assign list (search, available only, fit, rating, license level); Suggest assignments (search, Center or AR, dates; only the shown picks are offered); a referee's upcoming games; Import review (will add, skipped, problems); Files and Presets (search by name); and a referee's own Home and Pay (search, dates, role, status). The Availability calendar is not a list, so it has no filters. Age and gender are read from the game's level text ("U15 Girls").
 
 **Not built yet, noticed while doing the above**
 
 - Whistle cannot check a license from a US Soccer ID. US Soccer has no public lookup that we could find; the grade is visible only inside its own Learning Center login. Doing it automatically would need access from US Soccer, or the referee uploading a screenshot of their license for the assignor to check.
 
-- Distance is not used when ranking or suggesting referees. Whistle does not know where referees live relative to a venue. Needs a referee home location and a way to measure distance (a mapping service or a zip-code table).
+- Distances are straight-line miles, not driving distance or drive time. Driving distance would need a routing service (for example Geoapify) and a key kept in the environment. The free US Census address lookup only finds full US street addresses (no park names, no autocomplete, no uptime promise); `GEOCODER=off` turns lookups off.
 - "Top league" and the game's age are read from the level text (for example "U17 ECNL"). A separate Top league checkbox on the game would be less fragile.
 - Where the rating guide is silent (a 200 as Center, a 350 as AR) Whistle uses the reading written in the Files guide. Confirm or adjust it in `src/rules.js` (`fitFor`).
 
@@ -70,7 +71,7 @@
 1. Real Referees page and profiles
 2. Import schedule from a spreadsheet
 3. Email offers and reminders
-4. Assign ranking by availability, distance and workload
+4. Assign ranking by availability and workload (distance is done)
 5. Inbox and Messages
 6. Pay tracking (no money moves)
 

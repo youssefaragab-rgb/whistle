@@ -22,6 +22,10 @@ const REFEREES = [
 ];
 const STREETS = ['Maple Ave', 'Oak Street', 'Cedar Lane', 'Pine Court', 'River Road', 'Hillcrest Dr', 'Lakeview Blvd'];
 const CITIES = ['Sacramento', 'Elk Grove', 'Roseville', 'Folsom', 'Davis'];
+// The made-up street addresses cannot be found by the address service, so the made-up people and parks are given spots directly.
+// Each city's spot is roughly right, and each person is nudged a little so no two live in the same place.
+const CITY_SPOTS = { Sacramento: [38.58, -121.49], 'Elk Grove': [38.41, -121.37], Roseville: [38.75, -121.29], Folsom: [38.68, -121.18], Davis: [38.54, -121.74] };
+const VENUE_SPOTS = { 'Test Fields North': ['1 Test Fields Way, Roseville, CA', 38.73, -121.31], 'Test Fields South': ['2 Test Fields Way, Elk Grove, CA', 38.43, -121.39], 'Test Park East': ['3 Test Park Road, Folsom, CA', 38.66, -121.16] };
 
 const emailFor = (name) => `${name.toLowerCase().replace(/[^a-z]+/g, '.')}@${TEST_DOMAIN}`;
 
@@ -66,9 +70,16 @@ function addTestData(db, leagueId, { today = new Date() } = {}) {
 
   return transaction(db, () => {
     const hash = auth.hashPassword(TEST_PASSWORD); // one hash is reused, which is fine for made-up accounts
-    const ids = REFEREES.map(([name, rating], i) => Number(db.prepare(
-      'INSERT INTO users (league_id, email, name, role, level, phone, address, rating, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(leagueId, emailFor(name), name, 'referee', '', `(916) 555-01${pad(i)}`, `${100 + i * 37} ${STREETS[i % STREETS.length]}, ${CITIES[i % CITIES.length]}, CA`, rating, hash).lastInsertRowid));
+    const ids = REFEREES.map(([name, rating], i) => {
+      const address = `${100 + i * 37} ${STREETS[i % STREETS.length]}, ${CITIES[i % CITIES.length]}, CA`;
+      const [lat, lng] = CITY_SPOTS[CITIES[i % CITIES.length]];
+      return Number(db.prepare(
+        'INSERT INTO users (league_id, email, name, role, level, phone, address, rating, password_hash, lat, lng, geo_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(leagueId, emailFor(name), name, 'referee', '', `(916) 555-01${pad(i)}`, address, rating, hash, lat + ((i * 7) % 9 - 4) * 0.012, lng + ((i * 5) % 9 - 4) * 0.012, address).lastInsertRowid);
+    });
+    for (const [venue, [address, lat, lng]] of Object.entries(VENUE_SPOTS)) {
+      db.prepare('INSERT INTO venues (league_id, name, address, lat, lng, geo_address) VALUES (?, ?, ?, ?, ?, ?)').run(leagueId, venue, address, lat, lng, address);
+    }
     const byName = Object.fromEntries(REFEREES.map(([name], i) => [name, ids[i]]));
 
     const presetIds = Object.fromEntries(PRESETS.map(([name, length, cr, ar1, ar2]) => [name, Number(db.prepare(
@@ -124,6 +135,7 @@ function removeTestData(db, leagueId) {
       db.prepare('DELETE FROM users WHERE id = ?').run(id);
     }
     const games = db.prepare(`DELETE FROM games WHERE league_id = ? AND venue LIKE 'Test %'`).run(leagueId).changes;
+    db.prepare(`DELETE FROM venues WHERE league_id = ? AND name LIKE 'Test %'`).run(leagueId);
     // The test presets go too, unless a real game has started using one (then it stays, so no real game changes).
     const presets = db.prepare(`DELETE FROM presets WHERE league_id = ? AND name LIKE 'Test %' AND id NOT IN (SELECT preset_id FROM games WHERE preset_id IS NOT NULL)`).run(leagueId).changes;
     return { referees: testers.length, games: Number(games), presets: Number(presets) };

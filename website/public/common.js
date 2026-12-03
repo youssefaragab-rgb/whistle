@@ -180,6 +180,22 @@ const dayText = (iso) => toDate(iso).toLocaleDateString('en-US', { weekday: 'sho
 const longDay = (iso) => toDate(iso).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 const byTime = (a, b) => a.date.localeCompare(b.date) || a.start - b.start;
 const teams = (game) => `${game.home} vs ${game.away}`;
+// Distances are straight-line miles from the referee's home to the park, found from the saved addresses.
+const milesText = (m) => (m === null || m === undefined ? '' : m < 10 ? `${m.toFixed(1)} mi` : `${Math.round(m)} mi`);
+const SPOT_HELP = { none: 'No address has been added yet.', unlocated: 'This address could not be found on the map. Check the street, city and state, then save it again.' };
+// Draws one referee's closest parks into `holder`, nearest first.
+async function loadClosestParks(refId, holder, { limit = 6 } = {}) {
+  holder.innerHTML = '<p class="caption">Finding the closest parks...</p>';
+  let data;
+  try { data = await api.get(`/api/referees/${refId}/venues`); } catch (error) { holder.innerHTML = `<p class="error">${esc(error.message)}</p>`; return; }
+  if (data.spot !== 'ok') { holder.innerHTML = `<p class="muted">${esc(SPOT_HELP[data.spot])}</p>`; return; }
+  const shown = data.venues.slice(0, limit);
+  holder.innerHTML = (shown.length
+    ? `<ul class="people">${shown.map((v) => `<li class="person"><div><strong>${esc(v.name)}</strong><div class="caption">${esc(v.address)}${v.upcoming ? ` · ${v.upcoming} upcoming ${v.upcoming === 1 ? 'game' : 'games'}` : ''}</div></div><strong class="num">${milesText(v.miles)}</strong></li>`).join('')}</ul>`
+    : '<p class="muted">No park has an address yet. Add park addresses in Settings.</p>')
+    + (data.venues.length > limit ? `<p class="caption">Showing the ${limit} closest of ${data.venues.length} parks.</p>` : '')
+    + (data.withoutAddress && shown.length ? `<p class="caption">${data.withoutAddress} ${data.withoutAddress === 1 ? 'park has' : 'parks have'} no address yet, so ${data.withoutAddress === 1 ? 'it is' : 'they are'} not listed. Add them in Settings.</p>` : '');
+}
 const place = (game) => [game.venue, game.field].filter(Boolean).join(', ');
 
 const STATUS = { open: ['plus', 'Open'], offered: ['clock', 'Offered'], confirmed: ['check', 'Confirmed'], conflict: ['warn', 'Conflict'] };

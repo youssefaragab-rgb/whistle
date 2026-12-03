@@ -90,10 +90,12 @@ function manage(id) {
       ${pills({ name: 'rating', legend: 'Rating', numeric: true, options: [['', 'Not rated'], ...RATINGS.map((r) => [r, String(r)])], value: person.rating })}
       <p class="caption">The rating ranks who to offer games to. See the guide in Files.</p>
       <label class="field" for="edit-phone">Phone<input class="input" id="edit-phone" name="phone" type="tel" maxlength="30" value="${esc(person.phone)}" autocomplete="off"></label>
-      <label class="field" for="edit-address">Address<input class="input" id="edit-address" name="address" type="text" maxlength="200" value="${esc(person.address)}" autocomplete="off"></label>
+      <label class="field" for="edit-address">Home address<input class="input" id="edit-address" name="address" type="text" maxlength="200" value="${esc(person.address)}" autocomplete="off" aria-describedby="address-help"></label>
+      <p class="caption" id="address-help">Street, city and state (for example 1600 Exposition Blvd, Sacramento, CA). Whistle finds it on the map once, to measure the distance to each park.${person.spot === 'ok' ? ' <strong>Found on the map.</strong>' : person.spot === 'unlocated' ? ' <strong class="error">Could not be found on the map. Check the spelling.</strong>' : ''}</p>
       <p class="error" id="edit-error" role="alert"></p>
       <button type="submit" class="btn btn-cta">Save changes</button>
     </form>
+    <div class="stack"><h3>Closest parks</h3><div id="closest-parks"></div></div>
     <div class="stack" id="sheet-result" aria-live="polite"></div>
     <div class="stack">
       <h3>Password</h3>
@@ -107,6 +109,7 @@ function manage(id) {
         : 'They will be able to sign in and be offered games again.'}</p>
       <button type="button" class="btn btn-secondary" id="toggle-active">${person.active ? 'Deactivate referee' : 'Reactivate referee'}</button>
     </div>`);
+  loadClosestParks(id, $('#closest-parks', sheet));
   const form = $('#edit-form', sheet);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -115,10 +118,10 @@ function manage(id) {
     $('#edit-error', sheet).textContent = '';
     await busy($('[type=submit]', form), async () => {
       try {
-        await api.put(`/api/referees/${id}`, { name, level: form.elements.level.value, ussfId: form.elements.ussfId.value.trim(), ussfChecked: form.elements.ussfChecked.checked, phone: form.elements.phone.value.trim(), address: form.elements.address.value.trim(), rating: form.elements.rating.value === '' ? null : Number(form.elements.rating.value) });
+        const saved = await api.put(`/api/referees/${id}`, { name, level: form.elements.level.value, ussfId: form.elements.ussfId.value.trim(), ussfChecked: form.elements.ussfChecked.checked, phone: form.elements.phone.value.trim(), address: form.elements.address.value.trim(), rating: form.elements.rating.value === '' ? null : Number(form.elements.rating.value) });
         sheet.close();
         await load();
-        toast(`Saved ${name}.`);
+        toast(saved.referee.spot === 'unlocated' ? `Saved ${name}, but the address could not be found on the map. Check the spelling.` : `Saved ${name}.`);
       } catch (error) { $('#edit-error', sheet).textContent = error.message; }
     });
   });

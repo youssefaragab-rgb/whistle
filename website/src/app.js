@@ -20,8 +20,8 @@ const PAGES = {
 };
 const homeFor = (user) => (user.role === 'assignor' ? '/' : '/home');
 
-function createApp({ db, config, mail, now }) {
-  const api = createApi({ db, config, mail, now });
+function createApp({ db, config, mail, geocoder, now }) {
+  const api = createApi({ db, config, mail, geocoder, now });
 
   const redirect = (res, to) => send(res, 302, '', { Location: to, 'Cache-Control': 'no-store' });
   const notFound = (res) => send(res, 404, 'Page not found', { 'Content-Type': 'text/plain; charset=utf-8' });

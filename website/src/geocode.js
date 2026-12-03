@@ -1,0 +1,42 @@
+// Turning a street address into a spot on the map, and measuring how far apart two spots are.
+// There are two "geocoders", like the two email drivers:
+//   census  the US Census Bureau's free address lookup (no account or key). US street addresses only.
+//   off     does nothing; addresses are saved but never located
+// The rest of the site only calls geocoder.lookup(address), so a different service can be swapped in later.
+// A looked-up spot is saved, so each address is sent out once, not every time a distance is needed.
+
+const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
+
+function censusGeocoder({ fetchFn = fetch, timeoutMs = 8000 } = {}) {
+  return {
+    driver: 'census',
+    // Returns { lat, lng }, or null when the address is not found. Throws when the service itself could not be reached.
+    async lookup(address) {
+      const url = `${CENSUS_URL}?${new URLSearchParams({ address, benchmark: 'Public_AR_Current', format: 'json' })}`;
+      const response = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!response.ok) throw new Error(`the address service answered ${response.status}`);
+      const match = ((await response.json()).result || {}).addressMatches?.[0];
+      const spot = match && match.coordinates;
+      if (!spot || !Number.isFinite(spot.x) || !Number.isFinite(spot.y)) return null;
+      return { lat: spot.y, lng: spot.x };
+    },
+  };
+}
+
+const offGeocoder = () => ({ driver: 'off', async lookup() { return null; } });
+
+function createGeocoder(driver) {
+  if (driver === 'census') return censusGeocoder();
+  if (driver === 'off' || !driver) return offGeocoder();
+  throw new Error(`GEOCODER must be "census" or "off", not "${driver}".`);
+}
+
+// Straight-line distance in miles between two spots ("as the crow flies"), to one decimal place.
+function milesBetween(a, b) {
+  if (!a || !b || [a.lat, a.lng, b.lat, b.lng].some((n) => n === null || n === undefined)) return null;
+  const rad = (d) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return Math.round(2 * 3958.8 * Math.asin(Math.min(1, Math.sqrt(h))) * 10) / 10;
+}
+
+module.exports = { createGeocoder, censusGeocoder, offGeocoder, milesBetween };

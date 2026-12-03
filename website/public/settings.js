@@ -64,7 +64,73 @@ function openPreset(preset = null) {
   }
 }
 
+/* ---------- parks (venues) ---------- */
+let parks = [];
+let parkQuery = '';
+const PARK_STATUS = { ok: ['Found on map', 'chip-confirmed'], none: ['No address', 'chip-open'], unlocated: ['Not found', 'chip-conflict'] };
+
+function renderParks() {
+  const shown = Filters.filterByName(parks, parkQuery);
+  $('#parks').innerHTML = shown.length
+    ? `<div class="card table-wrap"><table><caption class="sr-only">Parks</caption>
+        <thead><tr><th scope="col">Park</th><th scope="col">Address</th><th scope="col">Map</th><th scope="col">Upcoming games</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>${shown.map((p) => `<tr><th scope="row">${esc(p.name)}</th><td>${p.address ? esc(p.address) : '<span class="muted">Not added</span>'}</td><td><span class="chip ${PARK_STATUS[p.status][1]}">${PARK_STATUS[p.status][0]}</span></td><td>${p.upcoming}</td>
+          <td class="right"><button type="button" class="btn btn-secondary" data-edit-park="${esc(p.name)}" aria-label="Edit address of ${esc(p.name)}">Address</button>
+          ${p.status === 'ok' ? `<button type="button" class="btn btn-secondary" data-near-park="${esc(p.name)}" aria-label="Referees closest to ${esc(p.name)}">Closest referees</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+    : parks.length ? '<div class="card empty"><h2>No parks match</h2></div>'
+    : '<div class="card empty"><h2>No parks yet</h2><p class="muted">Parks appear here once games are added.</p></div>';
+}
+
+function openPark(name) {
+  const park = parks.find((p) => p.name === name);
+  const sheet = openSheet(park.name, 'Where is this park?', `
+    <form class="stack grow" novalidate>
+      <label class="field" for="park-address">Street address<input class="input" id="park-address" name="address" type="text" maxlength="200" value="${esc(park.address)}" placeholder="1600 Exposition Blvd, Sacramento, CA" autocomplete="off" aria-describedby="park-help"></label>
+      <p class="caption" id="park-help">Use a street address with city and state. Park names alone cannot be found. The same address is used for the Directions link on referees' Home page.</p>
+      <p class="error" id="form-error" role="alert"></p>
+      <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="submit" class="btn btn-cta btn-block">Save address</button></div>
+    </form>`);
+  const form = $('form', sheet);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    await busy($('[type=submit]', form), async () => {
+      try {
+        const result = await api.put('/api/venues', { venue: park.name, address: form.elements.address.value.trim() });
+        parks = (await api.get('/api/venues')).venues;
+        sheet.close();
+        renderParks();
+        toast(result.venue.status === 'unlocated' ? `Saved, but ${park.name}'s address could not be found. Check the spelling.` : `Saved ${park.name}.`);
+      } catch (error) { $('#form-error', sheet).textContent = error.message; }
+    });
+  });
+}
+
+async function openNear(name) {
+  let data;
+  try { data = await api.post('/api/venues/referees', { venue: name }); } catch (error) { return fail(error); }
+  openSheet(name, 'Referees who live closest, nearest first', `
+    ${data.referees.length ? `<ul class="people">${data.referees.map((r) => `<li class="person"><div><strong>${esc(r.name)}</strong><div class="caption">${esc(r.level || 'No level set')} · ${esc(ratingText(r.rating))}</div></div><strong class="num">${milesText(r.miles)}</strong></li>`).join('')}</ul>`
+      : '<p class="muted">No referee has an address on the map yet.</p>'}
+    ${data.withoutAddress ? `<p class="caption">${data.withoutAddress} ${data.withoutAddress === 1 ? 'referee has' : 'referees have'} no address on the map, so ${data.withoutAddress === 1 ? 'is' : 'are'} not listed.</p>` : ''}`);
+}
+
 function main() {
+  $('#park-search').addEventListener('input', (event) => { parkQuery = event.target.value; renderParks(); });
+  $('#parks').addEventListener('click', (event) => {
+    const edit = event.target.closest('[data-edit-park]');
+    const near = event.target.closest('[data-near-park]');
+    if (edit) openPark(edit.dataset.editPark);
+    if (near) openNear(near.dataset.nearPark);
+  });
+  $('#retry-parks').addEventListener('click', (event) => busy(event.currentTarget, async () => {
+    try {
+      const result = await api.post('/api/geocode/retry');
+      parks = (await api.get('/api/venues')).venues;
+      renderParks();
+      toast(result.tried ? `Looked up ${result.tried} ${result.tried === 1 ? 'address' : 'addresses'}: ${result.found} found.` : 'Nothing is waiting to be looked up.');
+    } catch (error) { fail(error); }
+  }));
+  api.get('/api/venues').then((data) => { parks = data.venues; renderParks(); });
   $('#new-preset').addEventListener('click', () => openPreset());
   $('#preset-search').addEventListener('input', (event) => { presetQuery = event.target.value; renderPresets(); });
   $('#presets').addEventListener('click', (event) => {
