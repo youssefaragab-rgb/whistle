@@ -23,6 +23,8 @@ module.exports = {
   resendApiKey: process.env.RESEND_API_KEY || '',
   // Address lookup for distances: "census" (free US Census service, no key) or "off". Home addresses are sent to the lookup service once each.
   geocoder: process.env.GEOCODER || 'census',
+  // Optional. With a Google Maps Platform key (Places API) the park search finds parks by name much better. A secret: environment only.
+  googleMapsKey: process.env.GOOGLE_MAPS_API_KEY || '',
   production: process.env.NODE_ENV === 'production',
   // Where the page files are. WHISTLE_PUBLIC lets a test copy of the pages be tried before it replaces the real ones.
   publicDir: path.resolve(process.env.WHISTLE_PUBLIC || path.join(__dirname, '..', 'public')),

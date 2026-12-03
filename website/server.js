@@ -19,8 +19,8 @@ function chooseMailer() {
 }
 const mail = chooseMailer();
 console.log(`[mail] driver: ${mail.driver}${mail.delivers ? ' (delivering real email)' : ' (messages are saved to a file, not delivered)'}`);
-const geocoder = createGeocoder(config.geocoder);
-console.log(`[geocode] driver: ${geocoder.driver}`);
+const geocoder = createGeocoder(config.geocoder, { googleKey: config.googleMapsKey });
+console.log(`[geocode] driver: ${geocoder.driver}, park search: ${geocoder.placeSearch}`);
 const app = createApp({ db, config, mail, geocoder });
 
 const server = app.listen(config.port, config.host);

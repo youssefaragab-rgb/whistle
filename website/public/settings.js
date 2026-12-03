@@ -85,12 +85,38 @@ function openPark(name) {
   const park = parks.find((p) => p.name === name);
   const sheet = openSheet(park.name, 'Where is this park?', `
     <form class="stack grow" novalidate>
+      <div class="stack" id="park-find"><label class="field" for="park-query">Find it by name<input class="input" id="park-query" type="search" value="${esc(park.name)}" autocomplete="off" aria-describedby="find-help"></label>
+        <p class="caption" id="find-help">Add the city so the right park comes up, for example "${esc(park.name)} Elk Grove CA".</p>
+        <div class="row"><button type="button" class="btn btn-secondary" id="park-search-go">${icon('pin')}Search maps</button></div>
+        <div id="park-results" role="status" aria-live="polite"></div></div>
       <label class="field" for="park-address">Street address<input class="input" id="park-address" name="address" type="text" maxlength="200" value="${esc(park.address)}" placeholder="1600 Exposition Blvd, Sacramento, CA" autocomplete="off" aria-describedby="park-help"></label>
       <p class="caption" id="park-help">Use a street address with city and state. Park names alone cannot be found. The same address is used for the Directions link on referees' Home page.</p>
       <p class="error" id="form-error" role="alert"></p>
       <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="submit" class="btn btn-cta btn-block">Save address</button></div>
     </form>`);
   const form = $('form', sheet);
+  // Search by name; picking a result fills in the address box (nothing is saved until Save address).
+  let found = [];
+  const searchNow = () => busy($('#park-search-go', sheet), async () => {
+    const query = $('#park-query', sheet).value.trim();
+    if (!query) return;
+    $('#park-results', sheet).innerHTML = '<p class="caption">Searching...</p>';
+    try {
+      const data = await api.post('/api/venues/search', { query });
+      found = data.results;
+      $('#park-results', sheet).innerHTML = found.length
+        ? `<ul class="people">${found.map((r, i) => `<li class="person"><div><strong>${esc(r.name)}</strong><div class="caption">${esc(r.address)}</div></div><button type="button" class="btn btn-secondary" data-use="${i}" aria-label="Use the address of ${esc(r.name)}">Use</button></li>`).join('')}</ul>`
+        : '<p class="muted">Nothing found. Add the city and state, or type the street address below.</p>';
+    } catch (error) { $('#park-results', sheet).innerHTML = `<p class="error">${esc(error.message)}</p>`; }
+  });
+  $('#park-search-go', sheet).addEventListener('click', searchNow);
+  $('#park-query', sheet).addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); searchNow(); } });
+  $('#park-results', sheet).addEventListener('click', (event) => {
+    const use = event.target.closest('[data-use]');
+    if (!use) return;
+    form.elements.address.value = found[Number(use.dataset.use)].address;
+    form.elements.address.focus();
+  });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     await busy($('[type=submit]', form), async () => {

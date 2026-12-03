@@ -1586,3 +1586,32 @@ test('a new referee who gives an address when joining is located at once, and un
   assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).spot, 'ok');
   await w.close();
 });
+
+test('searching for a park by name suggests addresses, from Google when a key is set and OpenStreetMap otherwise, and saves nothing', async () => {
+  const { censusGeocoder } = require('../src/geocode');
+  const calls = [];
+  const fetchFn = async (url, init = {}) => {
+    calls.push({ host: new URL(url).host, key: init.headers && init.headers['X-Goog-Api-Key'] });
+    return new Response(JSON.stringify(url.includes('google')
+      ? { places: [{ displayName: { text: 'Hal Bartholomew Sports Park' }, formattedAddress: '10150 Franklin High Rd, Elk Grove, CA 95757, USA' }, { displayName: { text: 'No Address' } }] }
+      : [{ name: 'Bartholomew Sports Park', display_name: 'x', address: { house_number: '10150', road: 'Franklin High Road', city: 'Elk Grove', state: 'California', postcode: '95757' } }]), { status: 200 });
+  };
+  const google = await censusGeocoder({ fetchFn, googleKey: 'secret-key' }).search('Bartholomew Sports Park Elk Grove');
+  assert.deepEqual(google, [{ name: 'Hal Bartholomew Sports Park', address: '10150 Franklin High Rd, Elk Grove, CA 95757, USA' }], 'a result with no address is dropped');
+  assert.deepEqual(calls[0], { host: 'places.googleapis.com', key: 'secret-key' });
+  const osm = await censusGeocoder({ fetchFn }).search('Bartholomew Sports Park Elk Grove');
+  assert.deepEqual(osm, [{ name: 'Bartholomew Sports Park', address: '10150 Franklin High Road, Elk Grove, California 95757' }]);
+  assert.equal(calls[1].host, 'nominatim.openstreetmap.org');
+
+  const w = await world({ geocoder: { ...fakeGeocoder(), placeSearch: 'fake', async search(q) { return [{ name: q, address: '1 Park Rd' }]; } } });
+  const found = await w.boss.post('/api/venues/search', { query: 'Cal Expo' });
+  assert.deepEqual(found.data, { results: [{ name: 'Cal Expo', address: '1 Park Rd' }], source: 'fake' });
+  assert.equal((await w.boss.get('/api/venues')).data.venues.find((v) => v.name === 'Cal Expo').address, '', 'a search saves nothing');
+  assert.equal((await w.boss.post('/api/venues/search', { query: '' })).status, 400);
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.post('/api/venues/search', { query: 'x' })).status, 403, 'referees cannot search');
+  await w.close();
+  const w2 = await world({ geocoder: { ...fakeGeocoder(), async search() { throw new Error('down'); } } });
+  assert.equal((await w2.boss.post('/api/venues/search', { query: 'x' })).status, 502, 'a service that is down is a clear message, not a crash');
+  await w2.close();
+});

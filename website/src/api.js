@@ -365,6 +365,18 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     return { venue: { name: row.name, address, status } };
   });
 
+  // Suggests street addresses for a park from its name, so the assignor does not have to look them up. Nothing is saved here.
+  const searchLimiter = auth.createLimiter({ limit: 60, windowMs: 60 * 60 * 1000 });
+  route('POST', '/api/venues/search', 'assignor', async ({ body, user }) => {
+    const query = text(body.query, 'Search', { max: 120 });
+    if (searchLimiter.hit(`u${user.id}`, now())) throw new HttpError(429, 'Too many searches. Try again in a little while.');
+    if (!geocoder.search) return { results: [], source: 'none' };
+    try { return { results: await geocoder.search(query), source: geocoder.placeSearch }; } catch (error) {
+      console.error(`[geocode] a park search failed: ${error.message}`);
+      throw new HttpError(502, 'The map search is not available right now. Type the address instead, or try again in a minute.');
+    }
+  });
+
   // Tries again for every address that could not be found (a typo that was fixed, or the lookup service was down).
   route('POST', '/api/geocode/retry', 'assignor', async ({ user }) => {
     const people = db.prepare(`SELECT id FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND address <> '' AND (lat IS NULL OR geo_address <> address) LIMIT 100`).all(user.league_id);
