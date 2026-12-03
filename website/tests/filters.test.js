@@ -213,3 +213,18 @@ test('a referee\'s own games: by search, status, role and date', () => {
   assert.deepEqual(run({ roles: ['CR'], status: 'confirmed' }), ['Harbor']);
   assert.deepEqual(run({ dateFrom: '2026-12-10' }), ['Eagles', 'Owls']);
 });
+
+test('within N miles of a referee uses their distance to each park; without a referee it uses the miles typed on the game', () => {
+  const distances = new Map([['north park', 4.2], ['south park', 18], ['east field', 60]]);
+  const near = (maxMiles, nearRef = '11') => ids(F.filterGames(GAMES, withF({ maxMiles, nearRef }), distances));
+  assert.deepEqual(near('5'), [1, 3], 'North Park is 4.2 miles from them, whatever miles were typed on the game');
+  assert.deepEqual(near('20'), [1, 2, 3]);
+  assert.deepEqual(near('0'), []);
+  assert.deepEqual(near('5', ''), [], 'with no referee chosen the typed miles are used (game 1 has 10)');
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ maxMiles: '5', nearRef: '11' }), null)), ids(GAMES), 'nothing is hidden while the distances load');
+  assert.deepEqual(ids(F.filterGames(GAMES, withF({ maxMiles: '5', nearRef: '11' }), new Map())), [], 'a referee with no address on the map is near nothing');
+  const chips = F.activeGameFilters(withF({ maxMiles: '15', nearRef: '11' }), { nearName: () => 'Avery' });
+  assert.deepEqual(chips.map((c) => c.label), ['Within 15 miles of Avery\'s home']);
+  assert.equal(F.withoutGameFilter(withF({ maxMiles: '15', nearRef: '11' }), 'maxMiles', '15').nearRef, '', 'removing the distance also removes the referee');
+  assert.deepEqual(F.activeGameFilters(withF({ nearRef: '11' }), { nearName: () => 'Avery' }).map((c) => c.label), ['Near Avery']);
+});

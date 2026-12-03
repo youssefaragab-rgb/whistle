@@ -1,7 +1,7 @@
 // Assignor: Games page.
 const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['confirmed', 'Confirmed'], ['conflict', 'Conflict']];
 const asked = new URLSearchParams(location.search).get('show');
-const view = { games: [], presets: [], f: Filters.newGameFilters(), panelOpen: false };
+const view = { games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: Filters.newGameFilters(), panelOpen: false };
 view.f.status = FILTERS.some(([key]) => key === asked) ? asked : 'all';
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
@@ -9,8 +9,9 @@ const allSlots = () => view.games.flatMap((g) => g.slots);
 const shownStatus = (s) => (s.conflict ? 'conflict' : s.status);
 
 async function load() {
-  const [games, presets] = await Promise.all([api.get('/api/games'), api.get('/api/presets')]);
+  const [games, presets, people] = await Promise.all([api.get('/api/games'), api.get('/api/presets'), api.get('/api/referees')]);
   view.games = games.games;
+  view.referees = people.referees.filter((r) => r.active);
   view.presets = presets.presets;
   renderPanel();
   render();
@@ -53,7 +54,8 @@ function render() {
     `<button type="button" class="filter" aria-pressed="${view.f.status === key}" data-filter="${key}" data-key="filter-${key}">${label}</button>`).join('')
     + `<button type="button" class="filter filter-toggle" id="filters-toggle" aria-expanded="${view.panelOpen}" aria-controls="filter-panel">${icon('gear')}Filters${chips().length ? `<span class="badge" aria-hidden="true">${chips().length}</span><span class="sr-only">, ${chips().length} on</span>` : ''}</button>`;
 
-  const shown = Filters.filterGames(view.games, view.f);
+  syncDistances();
+  const shown = Filters.filterGames(view.games, view.f, view.distances);
   renderActive(shown.length);
   const days = [...new Set(shown.map((g) => g.date))];
   $('#games').innerHTML = days.length
@@ -366,7 +368,23 @@ async function openSuggest() {
 }
 
 /* ---------- filters ---------- */
+// When a referee is chosen for the distance filter, their miles to every park are fetched (once) and used by the filter.
+function syncDistances() {
+  const id = view.f.nearRef;
+  if (!id) { view.distances = null; view.distFor = ''; view.nearSpot = 'ok'; return; }
+  if (view.distFor === id) return;
+  view.distFor = id;
+  view.distances = null;
+  api.get(`/api/referees/${id}/venues`).then((data) => {
+    if (view.distFor !== id) return;
+    view.distances = new Map(data.venues.map((v) => [v.name.toLowerCase(), v.miles]));
+    view.nearSpot = data.spot;
+    render();
+  }).catch(fail);
+}
+
 const chips = () => Filters.activeGameFilters(view.f, {
+  nearName: (id) => (view.referees.find((r) => String(r.id) === String(id)) || { name: id }).name,
   refereeName: (id) => (view.games.flatMap((g) => g.slots).find((s) => s.ref && String(s.ref.id) === String(id)) || { ref: { name: id } }).ref.name,
 });
 
@@ -375,6 +393,7 @@ function renderActive(shownCount) {
   const list = chips();
   $('#active-filters').innerHTML = `<span class="caption" role="status">Showing ${shownCount} of ${view.games.length} ${view.games.length === 1 ? 'game' : 'games'}</span>`
     + list.map((c) => `<button type="button" class="chip-remove" data-remove-key="${esc(c.key)}" data-remove-value="${esc(c.value)}" aria-label="Remove filter: ${esc(c.label)}">${esc(c.label)}${icon('close')}</button>`).join('')
+    + (view.f.nearRef && view.distances && view.nearSpot !== 'ok' ? `<span class="caption error">${esc((view.referees.find((r) => String(r.id) === String(view.f.nearRef)) || { name: 'That referee' }).name)}'s address is not on the map yet, so no game can be measured. Add it on the Referees page.</span>` : '')
     + (list.length || view.f.status !== 'all' || view.f.query ? '<button type="button" class="btn btn-ghost" data-clear-filters>Clear all filters</button>' : '');
 }
 
@@ -408,7 +427,9 @@ function renderPanel() {
       ${pillChecks({ name: 'tiers', legend: 'League', values: f.tiers, options: [['top', 'Top league'], ['standard', 'Standard level']] })}
       ${pillChecks({ name: 'staffing', legend: 'Staffing', values: f.staffing, options: [['needs', 'Needs referees'], ['center', 'Needs a Center'], ['assistant', 'Needs an assistant'], ['full', 'Fully staffed'], ['empty', 'No one assigned']] })}
       ${pillSearch({ name: 'referee', legend: 'Referee on the game', single: true, placeholder: 'Search referees', values: f.referee ? [f.referee] : [], options: referees.map(([id, name]) => [id, name]) })}
-      <div class="filter-group">${field('maxMiles', 'Within this many miles', 'number', f.maxMiles, 'min="0" max="1000" step="1" inputmode="numeric"')}<p class="caption">Games with no distance entered are left out.</p></div>
+      <div class="filter-group">${field('maxMiles', 'Within this many miles', 'number', f.maxMiles, 'min="0" max="1000" step="1" inputmode="numeric"')}
+        ${pillSearch({ name: 'nearRef', legend: 'Of this referee\'s home', single: true, placeholder: 'Search referees', values: f.nearRef ? [f.nearRef] : [], options: view.referees.map((r) => [r.id, r.name]) })}
+        <p class="caption">Choose a referee to measure from their home to each park. With no referee chosen, the miles typed on each game are used. Games with no distance are left out.</p></div>
     </div>
   </form>`;
   ddRefreshAll($('#filter-panel'));
@@ -427,7 +448,7 @@ function readPanel() {
   Object.assign(view.f, {
     dateFrom: form.elements.dateFrom.value, dateTo: form.elements.dateTo.value, timeFrom: form.elements.timeFrom.value, timeTo: form.elements.timeTo.value,
     maxMiles: form.elements.maxMiles.value, venues: many('venues'), ages: many('ages'), genders: many('genders'), tiers: many('tiers'),
-    staffing: many('staffing'), referee: one('referee', ''),
+    staffing: many('staffing'), referee: one('referee', ''), nearRef: one('nearRef', ''),
   });
 }
 

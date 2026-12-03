@@ -19,7 +19,7 @@
 
   /* ---------- games (assignor) ---------- */
   const newGameFilters = () => ({ status: 'all', query: '', dateFrom: '', dateTo: '', timeFrom: '', timeTo: '', venues: [], ages: [], genders: [], tiers: [],
-    staffing: [], referee: '', maxMiles: '' });
+    staffing: [], referee: '', maxMiles: '', nearRef: '' });
 
   // Staffing choices. A game matches when it fits ANY of the ticked ones.
   function matchesStaffing(game, kind) {
@@ -35,7 +35,8 @@
   // A slot counts as a conflict when the server found a clash; otherwise by its own status.
   const slotMatches = (slot, status) => (status === 'conflict' ? Boolean(slot.conflict) : slot.status === status);
 
-  function filterGames(games, f) {
+  // `distances` (optional) maps a venue name in lower case to the miles from the chosen referee's home (see nearRef).
+  function filterGames(games, f, distances = null) {
     const query = (f.query || '').trim().toLowerCase();
     const from = minutes(f.timeFrom);
     const to = minutes(f.timeTo);
@@ -54,7 +55,13 @@
       if (!has(f.tiers, traits.top ? 'top' : 'standard')) return false;
       if (f.staffing.length && !f.staffing.some((kind) => matchesStaffing(game, kind))) return false;
       if (f.referee && !game.slots.some((s) => s.ref && String(s.ref.id) === String(f.referee))) return false;
-      if (maxMiles !== null && !(game.miles !== null && game.miles !== undefined && game.miles <= maxMiles)) return false;
+      if (maxMiles !== null) {
+        // With a referee chosen, the distance is from their home to the park. Otherwise it is the miles typed on the game.
+        // While the referee's distances are still loading, nothing is hidden.
+        if (f.nearRef && !distances) return true;
+        const miles = f.nearRef ? distances.get(String(game.venue).toLowerCase()) : game.miles;
+        if (!(miles !== null && miles !== undefined && miles <= maxMiles)) return false;
+      }
       return true;
     });
   }
@@ -74,7 +81,9 @@
     f.tiers.forEach((t) => add('tiers', t, t === 'top' ? 'Top league' : 'Standard level'));
     f.staffing.forEach((k) => add('staffing', k, { needs: 'Needs referees', center: 'Needs a Center', assistant: 'Needs an assistant', full: 'Fully staffed', empty: 'No one assigned' }[k]));
     if (f.referee) add('referee', f.referee, `Referee: ${ctx.refereeName ? ctx.refereeName(f.referee) : f.referee}`);
-    if (f.maxMiles !== '' && f.maxMiles !== null && f.maxMiles !== undefined) add('maxMiles', f.maxMiles, `Within ${f.maxMiles} miles`);
+    const near = f.nearRef ? ` of ${ctx.nearName ? ctx.nearName(f.nearRef) : f.nearRef}'s home` : '';
+    if (f.maxMiles !== '' && f.maxMiles !== null && f.maxMiles !== undefined) add('maxMiles', f.maxMiles, `Within ${f.maxMiles} miles${near}`);
+    else if (f.nearRef) add('nearRef', f.nearRef, `Near ${ctx.nearName ? ctx.nearName(f.nearRef) : f.nearRef}`);
     return chips;
   }
 
@@ -83,6 +92,7 @@
     const next = { ...f };
     if (Array.isArray(f[key])) next[key] = f[key].filter((v) => v !== String(value));
     else next[key] = '';
+    if (key === 'maxMiles') next.nearRef = ''; // the distance and the referee it is measured from go together
     return next;
   }
 
