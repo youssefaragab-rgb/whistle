@@ -6,12 +6,23 @@
 // A looked-up spot is saved, so each address is sent out once, not every time a distance is needed.
 
 const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
+// OpenStreetMap's free search is the backup for PARKS only (public places). It finds newer roads the Census does not know yet,
+// but often only to the street, not the exact building. Referees' home addresses are never sent to it.
+const OSM_URL = 'https://nominatim.openstreetmap.org/search';
 
 function censusGeocoder({ fetchFn = fetch, timeoutMs = 8000 } = {}) {
   return {
     driver: 'census',
     // Returns { lat, lng }, or null when the address is not found. Throws when the service itself could not be reached.
-    async lookup(address) {
+    // With { publicPlace: true } (a park), an address the Census does not know is tried on OpenStreetMap.
+    async lookup(address, { publicPlace = false } = {}) {
+      const spot = await census(address);
+      if (spot || !publicPlace) return spot;
+      return osm(address);
+    },
+  };
+  async function census(address) {
+    {
       const url = `${CENSUS_URL}?${new URLSearchParams({ address, benchmark: 'Public_AR_Current', format: 'json' })}`;
       const response = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) });
       if (!response.ok) throw new Error(`the address service answered ${response.status}`);
@@ -19,8 +30,17 @@ function censusGeocoder({ fetchFn = fetch, timeoutMs = 8000 } = {}) {
       const spot = match && match.coordinates;
       if (!spot || !Number.isFinite(spot.x) || !Number.isFinite(spot.y)) return null;
       return { lat: spot.y, lng: spot.x };
-    },
-  };
+    }
+  }
+  async function osm(address) {
+    const url = `${OSM_URL}?${new URLSearchParams({ q: address, format: 'jsonv2', limit: '1', countrycodes: 'us' })}`;
+    const response = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs), headers: { 'User-Agent': 'Whistle referee scheduling (address lookup)' } });
+    if (!response.ok) throw new Error(`the backup address service answered ${response.status}`);
+    const hit = (await response.json())[0];
+    const lat = hit && Number(hit.lat);
+    const lng = hit && Number(hit.lon);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  }
 }
 
 const offGeocoder = () => ({ driver: 'off', async lookup() { return null; } });

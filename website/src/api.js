@@ -312,8 +312,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   // 'none' = no address yet, 'ok' = the address has been found on the map, 'unlocated' = an address that could not be found (yet).
   const spotStatus = (row) => (!row.address ? 'none' : row.lat !== null && row.lat !== undefined && row.geo_address === row.address ? 'ok' : 'unlocated');
   const spotOf = (row) => (row && spotStatus(row) === 'ok' ? { lat: row.lat, lng: row.lng } : null);
-  const tryLookup = async (address) => {
-    try { return await geocoder.lookup(address); } catch (error) { console.error(`[geocode] a lookup failed: ${error.message}`); return null; }
+  const tryLookup = async (address, options) => {
+    try { return await geocoder.lookup(address, options); } catch (error) { console.error(`[geocode] a lookup failed: ${error.message}`); return null; }
   };
   async function locateUser(userId) {
     const row = db.prepare('SELECT address, lat, lng, geo_address FROM users WHERE id = ?').get(userId);
@@ -327,7 +327,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const row = db.prepare('SELECT address, lat, lng, geo_address FROM venues WHERE id = ?').get(venueId);
     if (!row.address) { db.prepare(`UPDATE venues SET lat = NULL, lng = NULL, geo_address = '' WHERE id = ?`).run(venueId); return 'none'; }
     if (spotStatus(row) === 'ok') return 'ok';
-    const spot = await tryLookup(row.address);
+    const spot = await tryLookup(row.address, { publicPlace: true });
     db.prepare('UPDATE venues SET lat = ?, lng = ?, geo_address = ? WHERE id = ? AND address = ?').run(spot ? spot.lat : null, spot ? spot.lng : null, spot ? row.address : '', venueId, row.address);
     return spot ? 'ok' : 'unlocated';
   }

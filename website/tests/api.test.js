@@ -1549,3 +1549,18 @@ test('a referee can enter their own address; the map link for a park is only ava
   assert.equal((await w.boss.get('/api/games')).data.games[0].venueAddress, '1 Park Rd', 'venue names match whatever the capital letters');
   await w.close();
 });
+
+test('the Census lookup falls back to OpenStreetMap for parks only, never for a home address', async () => {
+  const { censusGeocoder } = require('../src/geocode');
+  const asked = [];
+  const fetchFn = async (url) => {
+    asked.push(new URL(url).host);
+    return new Response(JSON.stringify(url.includes('census') ? { result: { addressMatches: [] } } : [{ lat: '38.39', lon: '-121.42' }]), { status: 200 });
+  };
+  const geo = censusGeocoder({ fetchFn });
+  assert.equal(await geo.lookup('1 New Rd, Elk Grove, CA'), null, 'a home address is not sent to the backup service');
+  assert.deepEqual(asked, ['geocoding.geo.census.gov']);
+  asked.length = 0;
+  assert.deepEqual(await geo.lookup('1 New Rd, Elk Grove, CA', { publicPlace: true }), { lat: 38.39, lng: -121.42 });
+  assert.deepEqual(asked, ['geocoding.geo.census.gov', 'nominatim.openstreetmap.org']);
+});
