@@ -1669,3 +1669,151 @@ test('a park Whistle has never seen is found automatically: area, search, save, 
   for (const [m, u] of [['get', '/api/area'], ['put', '/api/area'], ['post', '/api/venues/confirm']]) assert.equal((await alex[m](u, ...(m === 'get' ? [] : [{}]))).status, 403, `${m} ${u}`);
   await w.close();
 });
+
+/* ---------- referees who work for several leagues ---------- */
+// Capital League (the usual world) plus Club B with its own assignor. Alex is invited to Club B and joins with the password he already has.
+async function twoClubs() {
+  const w = await world();
+  w.clubB = admin.createLeague(w.db, 'Club B');
+  admin.createUser(w.db, { leagueId: w.clubB, email: 'boss-b@example.com', name: 'Boss B', role: 'assignor', password: PASSWORD });
+  w.bossB = await w.login('boss-b@example.com');
+  const invited = await w.bossB.post('/api/invites', { email: 'alex@example.com', name: 'Alex M' });
+  assert.equal(invited.status, 201, 'an existing referee can be invited by a second league');
+  w.token = invited.data.devLink.split('/invite/')[1];
+  const joiner = browser(w.base);
+  const joined = await joiner.call('POST', `/api/invites/${w.token}/accept`, { password: PASSWORD });
+  assert.equal(joined.status, 201);
+  w.alex = api(joiner);
+  const gameB = await w.bossB.post('/api/games', { home: 'Oak', away: 'Pine', date: '2026-12-05', start: 990, venue: 'Park B', field: '1', level: 'U19' });
+  w.gameB = gameB.data.game;
+  return w;
+}
+const candidate = async (boss, slotId, refId) => (await boss.get(`/api/slots/${slotId}/candidates`)).data.candidates.find((c) => c.id === refId);
+
+test('an existing referee joins a second league with their current password, and is then in both', async () => {
+  const w = await world();
+  const clubB = admin.createLeague(w.db, 'Club B');
+  admin.createUser(w.db, { leagueId: clubB, email: 'boss-b@example.com', name: 'Boss B', role: 'assignor', password: PASSWORD });
+  const bossB = await w.login('boss-b@example.com');
+  const invited = await bossB.post('/api/invites', { email: 'alex@example.com', name: 'Alex M' });
+  assert.equal(invited.status, 201);
+  const token = invited.data.devLink.split('/invite/')[1];
+  const peek = await browser(w.base).call('GET', `/api/invites/${token}`);
+  assert.equal(peek.data.invite.existingAccount, true, 'the page knows to ask for the existing password');
+  assert.equal((await browser(w.base).call('POST', `/api/invites/${token}/accept`, { password: 'not the password at all' })).status, 401, 'a wrong password does not join');
+  assert.equal((await bossB.get('/api/referees')).data.referees.length, 0, 'and nothing was added');
+  const joiner = browser(w.base);
+  const joined = await joiner.call('POST', `/api/invites/${token}/accept`, { password: PASSWORD });
+  assert.equal(joined.status, 201);
+  assert.equal(joined.data.user.id, w.people.alex, 'the same person, not a second account');
+  assert.equal((await bossB.get('/api/referees')).data.referees.map((r) => r.name).join(), 'Alex M');
+  assert.equal((await w.boss.get('/api/referees')).data.referees.some((r) => r.id === w.people.alex), true, 'and still with the first league');
+  assert.equal((await api(joiner).get('/api/me')).data.user.league, 'Capital League, Club B');
+  assert.equal((await bossB.post('/api/invites', { email: 'alex@example.com', name: 'Alex M' })).status, 409, 'cannot invite someone already in your league');
+  assert.equal((await w.boss.post('/api/invites', { email: 'boss-b@example.com', name: 'Boss' })).status, 409, 'an assignor account cannot be invited as a referee');
+  assert.equal(w.db.prepare(`SELECT COUNT(*) n FROM users WHERE email = 'alex@example.com'`).get().n, 1);
+  await w.close();
+});
+
+test('each assignor rates a shared referee privately', async () => {
+  const w = await twoClubs();
+  await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', rating: 150 });
+  assert.equal((await w.bossB.get('/api/referees')).data.referees[0].rating, null, 'Club B cannot see the rating Capital League gave');
+  await w.bossB.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', rating: 300 });
+  assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).rating, 150, 'and setting its own does not change the other');
+  assert.equal((await w.bossB.get('/api/referees')).data.referees[0].rating, 300);
+  assert.equal((await candidate(w.boss, w.slot(0).id, w.people.alex)).rating, 150);
+  assert.equal((await candidate(w.bossB, w.gameB.slots[0].id, w.people.alex)).rating, 300, 'each league ranks with its own rating');
+  assert.ok(!JSON.stringify((await w.bossB.get(`/api/referees/${w.people.alex}`)).data).includes('150'), 'the other rating is nowhere in the profile');
+  const alexView = JSON.stringify((await w.alex.get('/api/my/games')).data);
+  assert.ok(!alexView.includes('"rating"'), 'referees do not see ratings at all');
+  await w.close();
+});
+
+test('availability set once applies to every league; a club-only entry overrides it for that club', async () => {
+  const w = await twoClubs();
+  const slotA = w.slot(0).id;
+  const slotB = w.gameB.slots[0].id;
+  assert.equal((await candidate(w.boss, slotA, w.people.alex)).reason, '');
+  assert.equal((await w.alex.put('/api/availability/2026-12-05', { status: 'out' })).status, 200);
+  assert.equal((await candidate(w.boss, slotA, w.people.alex)).reason, 'Marked not available', 'blocked for the first club');
+  assert.equal((await candidate(w.bossB, slotB, w.people.alex)).reason, 'Marked not available', 'and the second, from one entry');
+
+  // all clubs: out, but Club B only: available all day
+  const putB = await w.alex.put('/api/availability/2026-12-05', { status: 'all', scope: w.clubB });
+  assert.equal(putB.status, 200);
+  assert.equal((await candidate(w.bossB, slotB, w.people.alex)).reason, '', 'Club B uses its own entry');
+  assert.equal((await candidate(w.boss, slotA, w.people.alex)).reason, 'Marked not available', 'Capital League still sees the all-clubs entry');
+
+  // the calendar for one club shows its own days and what it inherits
+  const mine = (await w.alex.get(`/api/availability?scope=${w.clubB}`)).data;
+  assert.deepEqual(mine.days.map((d) => d.status), ['all']);
+  assert.deepEqual(mine.base.map((d) => d.status), ['out']);
+  assert.deepEqual(mine.clubs.map((c) => c.name), ['Capital League', 'Club B']);
+  assert.deepEqual((await w.alex.get('/api/availability')).data.days.map((d) => d.status), ['out'], 'the default calendar is all clubs');
+
+  // clearing the club entry falls back to all clubs
+  assert.equal((await w.alex.del(`/api/availability/2026-12-05?scope=${w.clubB}`)).status, 200);
+  assert.equal((await candidate(w.bossB, slotB, w.people.alex)).reason, 'Marked not available');
+
+  // a club-only block leaves the other club alone
+  await w.alex.del('/api/availability/2026-12-05');
+  await w.alex.put('/api/availability/2026-12-05', { status: 'out', scope: w.clubB });
+  assert.equal((await candidate(w.boss, slotA, w.people.alex)).reason, '');
+  assert.equal((await candidate(w.bossB, slotB, w.people.alex)).reason, 'Marked not available');
+
+  const otherLeague = admin.createLeague(w.db, 'Club C');
+  assert.equal((await w.alex.put('/api/availability/2026-12-06', { status: 'out', scope: otherLeague })).status, 400, 'cannot set availability for a club they do not work for');
+  assert.equal((await w.alex.get(`/api/availability?scope=${otherLeague}`)).status, 400);
+  await w.close();
+});
+
+test('a game from one league makes the referee look blocked to the other, without showing the other league\'s game', async () => {
+  const w = await twoClubs();
+  const slotA = w.slot(0).id;
+  const slotB = w.gameB.slots[0].id;
+  assert.equal((await w.boss.post(`/api/slots/${slotA}/offer`, { userId: w.people.alex })).status, 200);
+  const seenByB = await candidate(w.bossB, slotB, w.people.alex);
+  assert.equal(seenByB.reason, 'Marked not available', 'it reads like a block the referee set');
+  assert.ok(!JSON.stringify(seenByB).includes('Surf') && !JSON.stringify(seenByB).includes('Cal Expo') && !JSON.stringify(seenByB).includes('Capital'), 'nothing of the first league\'s game leaks');
+  assert.equal((await w.bossB.post(`/api/slots/${slotB}/offer`, { userId: w.people.alex })).status, 409, 'and the offer is refused');
+  const overlapA = await w.boss.post('/api/games', { home: 'P', away: 'Q', date: '2026-12-05', start: 1020, venue: 'Cal Expo', field: '2', level: 'U19' });
+  assert.match((await candidate(w.boss, overlapA.data.game.slots[0].id, w.people.alex)).reason, /^Already on the 4:30 PM game$/, 'inside one league the clash is described as before');
+  // a game that does not overlap is fine
+  const later = await w.bossB.post('/api/games', { home: 'X', away: 'Y', date: '2026-12-05', start: 1200, venue: 'Park B', field: '1', level: 'U19' });
+  assert.equal((await candidate(w.bossB, later.data.game.slots[0].id, w.people.alex)).reason, '');
+  // Club B's referee profile never lists Capital League's games
+  assert.deepEqual((await w.bossB.get(`/api/referees/${w.people.alex}`)).data.assignments, []);
+  // the referee sees both clubs' games, labelled, and can answer either
+  assert.equal((await w.bossB.post(`/api/slots/${later.data.game.slots[0].id}/offer`, { userId: w.people.alex })).status, 200);
+  const mine = (await w.alex.get('/api/my/games')).data;
+  assert.deepEqual(mine.games.map((g) => g.club), ['Capital League', 'Club B']);
+  assert.equal((await w.alex.post(`/api/slots/${later.data.game.slots[0].id}/respond`, { answer: 'accept' })).status, 200, 'answering a second-club offer works');
+  await w.close();
+});
+
+test('deactivating a shared referee affects only that league', async () => {
+  const w = await twoClubs();
+  assert.equal((await w.boss.post(`/api/referees/${w.people.alex}/deactivate`)).data.referee.active, false);
+  assert.equal((await w.bossB.get('/api/referees')).data.referees[0].active, true, 'still active for Club B');
+  assert.equal((await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`)).data.candidates.some((c) => c.id === w.people.alex), false, 'not offered games by the league that deactivated them');
+  assert.equal((await browser(w.base).call('POST', '/api/login', { email: 'alex@example.com', password: PASSWORD })).status, 200, 'but can still sign in');
+  assert.equal((await w.alex.get('/api/me')).data.user.league, 'Club B');
+  assert.equal((await w.bossB.post(`/api/referees/${w.people.alex}/deactivate`)).status, 200);
+  assert.equal((await browser(w.base).call('POST', '/api/login', { email: 'alex@example.com', password: PASSWORD })).status, 401, 'with no active league they cannot sign in');
+  assert.equal((await w.boss.post(`/api/referees/${w.people.alex}/reactivate`)).data.referee.active, true);
+  assert.equal((await browser(w.base).call('POST', '/api/login', { email: 'alex@example.com', password: PASSWORD })).status, 200);
+  await w.close();
+});
+
+test('one league cannot reach another league\'s referee, even one they share nothing with', async () => {
+  const w = await twoClubs();
+  const dana = w.people.dana; // only in Capital League
+  assert.equal((await w.bossB.get(`/api/referees/${dana}`)).status, 404);
+  assert.equal((await w.bossB.put(`/api/referees/${dana}`, { name: 'Dana L', rating: 100 })).status, 404);
+  assert.equal((await w.bossB.post(`/api/slots/${w.gameB.slots[0].id}/offer`, { userId: dana })).status, 404);
+  assert.equal((await w.bossB.get('/api/referees')).data.referees.some((r) => r.id === dana), false);
+  assert.equal((await w.alex.get('/api/my/games')).data.games.every((g) => ['Capital League', 'Club B'].includes(g.club)), true);
+  assert.equal((await w.alex.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex })).status, 403, 'a referee cannot offer');
+  await w.close();
+});

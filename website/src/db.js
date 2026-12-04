@@ -149,6 +149,33 @@ const MIGRATIONS = [
   `ALTER TABLE leagues ADD COLUMN home_area TEXT NOT NULL DEFAULT '';
    ALTER TABLE venues ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE venues ADD COLUMN auto_tried_at INTEGER;`,
+  // 11: referees can work for several leagues. A membership holds what is private to ONE league (the assignor's rating, whether the
+  // referee is active there, whether that assignor checked the license). Name, contact, address and license level belong to the person.
+  // Availability can now be for all of a referee's leagues (scope 0) or for one league only (scope = that league's id).
+  `CREATE TABLE memberships (
+     id INTEGER PRIMARY KEY,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     rating INTEGER CHECK (rating IN (100, 150, 200, 250, 300, 350, 400)),
+     active INTEGER NOT NULL DEFAULT 1,
+     ussf_checked_at INTEGER,
+     UNIQUE (user_id, league_id)
+   );
+   CREATE INDEX memberships_by_league ON memberships (league_id);
+   INSERT INTO memberships (user_id, league_id, rating, active, ussf_checked_at)
+     SELECT id, league_id, rating, active, ussf_checked_at FROM users WHERE role = 'referee';
+   CREATE TABLE availability_new (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     date TEXT NOT NULL,
+     status TEXT NOT NULL CHECK (status IN ('all', 'partial', 'out')),
+     from_min INTEGER,
+     to_min INTEGER,
+     scope INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (user_id, date, scope)
+   );
+   INSERT INTO availability_new (user_id, date, status, from_min, to_min, scope) SELECT user_id, date, status, from_min, to_min, 0 FROM availability;
+   DROP TABLE availability;
+   ALTER TABLE availability_new RENAME TO availability;`,
 ];
 
 function open(file) {

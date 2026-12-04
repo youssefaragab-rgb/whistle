@@ -17,7 +17,9 @@ function createUser(db, { leagueId, email, name, role, password, level = '' }) {
   if (problem) throw new Error(problem);
   const result = db.prepare('INSERT INTO users (league_id, email, name, role, level, password_hash) VALUES (?, ?, ?, ?, ?, ?)')
     .run(leagueId, email.trim().toLowerCase(), name, role, level, auth.hashPassword(password));
-  return Number(result.lastInsertRowid);
+  const userId = Number(result.lastInsertRowid);
+  if (role === 'referee') db.prepare('INSERT INTO memberships (user_id, league_id) VALUES (?, ?)').run(userId, leagueId);
+  return userId;
 }
 
 // The first assignor of a new league has no one to invite them, so the server makes the invitation.
@@ -47,6 +49,8 @@ function transferAssignor(db, { fromEmail, toEmail }) {
   transaction(db, () => {
     db.prepare(`UPDATE users SET role = 'assignor' WHERE id = ?`).run(to.id);
     db.prepare(`UPDATE users SET role = 'referee' WHERE id = ?`).run(from.id);
+    // The old assignor now works in the league as a referee, so they get a membership there (the new assignor keeps theirs).
+    db.prepare('INSERT OR IGNORE INTO memberships (user_id, league_id) VALUES (?, ?)').run(from.id, from.league_id);
     // Everyone involved has to sign in again, so no old page keeps the old powers.
     db.prepare('DELETE FROM sessions WHERE user_id IN (?, ?)').run(from.id, to.id);
   });

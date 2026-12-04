@@ -55,6 +55,10 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   };
 
   /* ---------- shared lookups ---------- */
+  // Referees can work for several leagues. What is private to one league (rating, active, license checked) lives in `memberships`;
+  // name, contact, address and license level belong to the person. `active` here means active in that league.
+  const REF_COLS = '(m.active AND u.active) AS active, u.id, u.name, u.email, u.level, u.phone, u.address, u.ussf_id, u.lat, u.lng, u.geo_address, m.rating, m.ussf_checked_at';
+  const REF_FROM = 'users u JOIN memberships m ON m.user_id = u.id';
   const publicUser = (user) => ({ id: user.id, name: user.name, email: user.email, role: user.role, level: user.level, league: user.league_name });
 
   // Games a person already holds (offered or confirmed), used to find clashes.
@@ -72,13 +76,26 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const row = db.prepare('SELECT game_length_min, fee_cr, fee_ar1, fee_ar2 FROM leagues WHERE id = ?').get(leagueId);
     return { gameLength: row.game_length_min, fees: { CR: row.fee_cr, AR1: row.fee_ar1, AR2: row.fee_ar2 } };
   };
-  const availabilityFor = (userId, date) => db.prepare('SELECT * FROM availability WHERE user_id = ? AND date = ?').get(userId, date) || null;
-  const whyBlocked = (userId, game) => rules.blocker({ game, otherGames: heldGames(userId), availability: availabilityFor(userId, game.date) });
+  // A referee's availability for a day, as one league sees it: their entry for that league alone if they made one, otherwise
+  // the entry that applies to all their leagues (scope 0), otherwise none.
+  const availabilityFor = (userId, date, leagueId) => {
+    const rows = db.prepare('SELECT * FROM availability WHERE user_id = ? AND date = ? AND scope IN (0, ?)').all(userId, date, leagueId ?? 0);
+    return rows.find((r) => r.scope !== 0) || rows[0] || null;
+  };
+  const whyBlocked = (userId, game) => rules.blocker({ game, otherGames: heldGames(userId), availability: availabilityFor(userId, game.date, game.league_id) });
 
   function slotForLeague(slotId, leagueId) {
     const slot = db.prepare(`SELECT s.*, g.league_id, g.date, g.start_min FROM slots s JOIN games g ON g.id = s.game_id
       WHERE s.id = ? AND g.league_id = ?`).get(slotId, leagueId);
     if (!slot) throw new HttpError(404, 'That slot was not found.');
+    return slot;
+  }
+
+  // A slot a signed-in person may act on: an assignor's own league, or one of the leagues a referee works for.
+  function slotForUser(slotId, user) {
+    if (user.role === 'assignor') return slotForLeague(slotId, user.league_id);
+    const slot = db.prepare(`SELECT s.*, g.league_id, g.date, g.start_min FROM slots s JOIN games g ON g.id = s.game_id WHERE s.id = ?`).get(slotId);
+    if (!slot || !user.leagues.some((l) => l.id === slot.league_id)) throw new HttpError(404, 'That slot was not found.');
     return slot;
   }
 
@@ -127,7 +144,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
         preset: game.preset_id ? { id: game.preset_id, name: game.preset_name } : null,
         slots: mine.filter((s) => !onlyUserId || s.user_id === onlyUserId).map((s) => {
           const conflict = s.user_id && s.status !== 'open'
-            ? rules.blocker({ game, otherGames: open(s.user_id), availability: availabilityFor(s.user_id, game.date) }) : '';
+            ? rules.blocker({ game, otherGames: open(s.user_id), availability: availabilityFor(s.user_id, game.date, game.league_id) }) : '';
           const fees = feesOf(game);
           return { id: s.id, role: s.role, status: s.status, fee: s.status === 'open' ? fees[s.role] : (s.fee ?? fees[s.role]), conflict,
             ref: s.user_id ? { id: s.user_id, name: s.ref_name } : null };
@@ -151,10 +168,12 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const user = db.prepare('SELECT * FROM users WHERE email = ?').get(address);
     const ok = auth.verifyPassword(password.slice(0, 200), user ? user.password_hash : auth.DUMMY_HASH);
     if (!user || !user.active || !ok) throw new HttpError(401, 'Wrong email or password.');
+    const league = db.prepare('SELECT name FROM leagues WHERE id = ?').get(user.league_id);
+    const person = auth.withClubs(db, { ...user, league_name: league.name }); // a referee with no active league cannot sign in
+    if (!person) throw new HttpError(401, 'Wrong email or password.');
     loginLimiter.clear(`${ip}|${address}`);
     startSession(res, user.id);
-    const league = db.prepare('SELECT name FROM leagues WHERE id = ?').get(user.league_id);
-    return { user: publicUser({ ...user, league_name: league.name }) };
+    return { user: publicUser(person) };
   });
 
   route('POST', '/api/logout', 'none', async ({ token, res }) => {
@@ -176,7 +195,12 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     WHERE i.token_hash = ? AND i.accepted_at IS NULL AND i.expires_at > ?`).get(auth.fingerprint(token), now());
 
   async function issueInvite({ inviter, address, name, role }) {
-    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(address)) throw new HttpError(409, 'That email already has an account.');
+    // An existing referee can be invited to another league: they accept with the password they already have.
+    const existing = db.prepare('SELECT id, role FROM users WHERE email = ?').get(address);
+    if (existing) {
+      if (role !== 'referee' || existing.role !== 'referee') throw new HttpError(409, 'That email already has an account.');
+      if (db.prepare('SELECT 1 FROM memberships WHERE user_id = ? AND league_id = ? AND active = 1').get(existing.id, inviter.league_id)) throw new HttpError(409, 'That person is already one of your referees.');
+    }
     const token = auth.newToken();
     const expiresAt = now() + INVITE_DAYS * 86400000;
     const invite = transaction(db, () => {
@@ -221,13 +245,26 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     if (inviteLimiter.hit(ip, now())) throw new HttpError(429, 'Too many tries. Wait a few minutes.');
     const invite = pendingInvite(params.token);
     if (!invite) throw new HttpError(404, 'This invitation is not valid or has expired.');
-    return { invite: { email: invite.email, name: invite.name, role: invite.role, league: invite.league_name, invitedBy: invite.inviter_name } };
+    const existing = db.prepare(`SELECT 1 FROM users WHERE email = ? AND role = 'referee'`).get(invite.email);
+    return { invite: { email: invite.email, name: invite.name, role: invite.role, league: invite.league_name, invitedBy: invite.inviter_name, existingAccount: Boolean(existing) } };
   });
 
   route('POST', '/api/invites/:token/accept', 'none', async ({ params, body, ip, res }) => {
     if (inviteLimiter.hit(ip, now())) throw new HttpError(429, 'Too many tries. Wait a few minutes.');
     const invite = pendingInvite(params.token);
     if (!invite) throw new HttpError(404, 'This invitation is not valid or has expired.');
+    const existingUser = db.prepare('SELECT * FROM users WHERE email = ?').get(invite.email);
+    if (existingUser) {
+      // A referee who already has Whistle joins another league by proving who they are with their current password.
+      if (invite.role !== 'referee' || existingUser.role !== 'referee' || !existingUser.active) throw new HttpError(409, 'That email already has an account.');
+      if (!auth.verifyPassword(String(body.password || '').slice(0, 200), existingUser.password_hash)) throw new HttpError(401, 'That is not your Whistle password. Use the one you already have.');
+      transaction(db, () => {
+        db.prepare(`INSERT INTO memberships (user_id, league_id) VALUES (?, ?) ON CONFLICT (user_id, league_id) DO UPDATE SET active = 1`).run(existingUser.id, invite.league_id);
+        db.prepare(`UPDATE invites SET accepted_at = datetime('now') WHERE id = ?`).run(invite.id);
+      });
+      startSession(res, existingUser.id);
+      return { status: 201, data: { user: { id: existingUser.id, name: existingUser.name, email: existingUser.email, role: 'referee', league: invite.league_name } } };
+    }
     const name = body.name === undefined ? invite.name : text(body.name, 'Name', { max: 80 });
     const problem = auth.checkPassword(body.password, invite.email);
     if (problem) throw new HttpError(400, problem);
@@ -237,6 +274,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       const result = db.prepare('INSERT INTO users (league_id, email, name, role, password_hash, address) VALUES (?, ?, ?, ?, ?, ?)')
         .run(invite.league_id, invite.email, name, invite.role, auth.hashPassword(body.password), address);
       db.prepare(`UPDATE invites SET accepted_at = datetime('now') WHERE id = ?`).run(invite.id);
+      if (invite.role === 'referee') db.prepare('INSERT INTO memberships (user_id, league_id) VALUES (?, ?)').run(Number(result.lastInsertRowid), invite.league_id);
       return Number(result.lastInsertRowid);
     });
     if (address) await locateUser(userId); // a new referee's home is found on the map now, so distances to every park are ready
@@ -270,7 +308,9 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const address = email(body.email);
     const wait = Math.max(resetLimiter.hit(`ip|${ip}`, now()), resetEmailLimiter.hit(address, now()));
     if (wait) throw new HttpError(429, `Too many tries. Wait ${Math.ceil(wait / 60)} minute${wait > 60 ? 's' : ''} and try again.`);
-    const person = db.prepare('SELECT id, name, email FROM users WHERE email = ? AND active = 1').get(address);
+    const found = db.prepare('SELECT id, name, email, role FROM users WHERE email = ? AND active = 1').get(address);
+    // A referee who is not active in any league is treated like an inactive account: no email.
+    const person = found && (found.role !== 'referee' || db.prepare('SELECT 1 FROM memberships WHERE user_id = ? AND active = 1').get(found.id)) ? found : null;
     if (person) issueReset(person).catch((error) => console.error(`[mail] reset failed: ${error.message}`));
     return { ok: true };
   });
@@ -301,7 +341,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
 
   /* ---------- referees (assignor) ---------- */
   const refereeInLeague = (refId, leagueId) => {
-    const person = db.prepare(`SELECT id, name, email, level, phone, address, rating, ussf_id, ussf_checked_at, active, lat, lng, geo_address FROM users WHERE id = ? AND league_id = ? AND role = 'referee'`).get(id(refId), leagueId);
+    const person = db.prepare(`SELECT ${REF_COLS} FROM ${REF_FROM} WHERE u.id = ? AND m.league_id = ? AND u.role = 'referee'`).get(id(refId), leagueId);
     if (!person) throw new HttpError(404, 'That referee was not found.');
     return person;
   };
@@ -441,7 +481,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
 
   // Tries again for every address that could not be found (a typo that was fixed, or the lookup service was down).
   route('POST', '/api/geocode/retry', 'assignor', async ({ user }) => {
-    const people = db.prepare(`SELECT id FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND address <> '' AND (lat IS NULL OR geo_address <> address) LIMIT 100`).all(user.league_id);
+    const people = db.prepare(`SELECT u.id FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1 AND u.address <> '' AND (u.lat IS NULL OR u.geo_address <> u.address) LIMIT 100`).all(user.league_id);
     const venues = db.prepare(`SELECT id FROM venues WHERE league_id = ? AND address <> '' AND (lat IS NULL OR geo_address <> address) LIMIT 100`).all(user.league_id);
     let found = 0;
     for (const p of people) if (await locateUser(p.id) === 'ok') found += 1;
@@ -464,7 +504,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const name = text(body.venue, 'Venue', { max: 60 });
     const venue = venueRow(user.league_id, name);
     const spot = spotOf(venue);
-    const people = db.prepare(`SELECT id, name, level, rating, address, lat, lng, geo_address FROM users WHERE league_id = ? AND role = 'referee' AND active = 1`).all(user.league_id);
+    const people = db.prepare(`SELECT u.id, u.name, u.level, m.rating, u.address, u.lat, u.lng, u.geo_address FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1`).all(user.league_id);
     const referees = people.map((p) => ({ id: p.id, name: p.name, level: p.level, rating: p.rating, miles: milesBetween(spot, spotOf(p)) }));
     return { spot: venue ? spotStatus(venue) : 'none', address: venue ? venue.address : '',
       referees: referees.filter((r) => r.miles !== null).sort((a, b) => a.miles - b.miles || a.name.localeCompare(b.name)),
@@ -496,7 +536,10 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       if (ussfId === null) throw new HttpError(400, 'A US Soccer ID is 8 to 20 digits. Dashes and spaces are fine.');
     }
     let checkedAt = person.ussf_checked_at;
-    if (ussfId !== person.ussf_id) checkedAt = null; // a new ID has not been checked yet
+    if (ussfId !== person.ussf_id) { // a new ID has not been checked yet, by any league
+      checkedAt = null;
+      db.prepare('UPDATE memberships SET ussf_checked_at = NULL WHERE user_id = ?').run(person.id);
+    }
     if (body.ussfChecked === true) {
       if (!ussfId) throw new HttpError(400, 'Enter the US Soccer ID before marking it checked.');
       checkedAt = checkedAt ?? now();
@@ -509,8 +552,9 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     // The rating is chosen by the assignor only: one of 100, 150, ... 400, or empty for "not rated".
     const rating = body.rating === undefined ? person.rating : (body.rating === null || body.rating === '' ? null : Number(body.rating));
     if (rating !== null && !rules.RATINGS.includes(rating)) throw new HttpError(400, 'Choose a rating from 100 to 400, or leave it empty.');
-    db.prepare('UPDATE users SET name = ?, level = ?, phone = ?, address = ?, rating = ?, ussf_id = ?, ussf_checked_at = ? WHERE id = ?')
-      .run(name, level, phone, address, rating, ussfId, checkedAt, person.id);
+    db.prepare('UPDATE users SET name = ?, level = ?, phone = ?, address = ?, ussf_id = ? WHERE id = ?').run(name, level, phone, address, ussfId, person.id);
+    // The rating and the license check are this league's own, private to this assignor.
+    db.prepare('UPDATE memberships SET rating = ?, ussf_checked_at = ? WHERE user_id = ? AND league_id = ?').run(rating, checkedAt, person.id, user.league_id);
     await locateUser(person.id); // a new or changed address is looked up now; if that fails the person is still saved
     return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
   });
@@ -518,20 +562,24 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   // Deactivating keeps the person and their history but stops them signing in or being offered games.
   route('POST', '/api/referees/:id/deactivate', 'assignor', async ({ params, user }) => {
     const person = refereeInLeague(params.id, user.league_id);
-    const held = db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status <> 'open'`).get(person.id).n;
+    const held = db.prepare(`SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE s.user_id = ? AND s.status <> 'open' AND g.league_id = ?`).get(person.id, user.league_id).n;
     if (held) {
       throw new HttpError(409, `${person.name} still has ${held} offered or confirmed game${held === 1 ? '' : 's'}. Take ${held === 1 ? 'it' : 'them'} off them first (Games page), then deactivate.`);
     }
     transaction(db, () => {
-      db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(person.id);
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(person.id);
-      db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(person.id);
+      db.prepare('UPDATE memberships SET active = 0 WHERE user_id = ? AND league_id = ?').run(person.id, user.league_id);
+      // Only when no other league still works with them are they signed out.
+      if (!db.prepare('SELECT 1 FROM memberships WHERE user_id = ? AND active = 1').get(person.id)) {
+        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(person.id);
+        db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(person.id);
+      }
     });
     return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
   });
 
   route('POST', '/api/referees/:id/reactivate', 'assignor', async ({ params, user }) => {
     const person = refereeInLeague(params.id, user.league_id);
+    db.prepare('UPDATE memberships SET active = 1 WHERE user_id = ? AND league_id = ?').run(person.id, user.league_id);
     db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(person.id);
     return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
   });
@@ -545,7 +593,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   });
 
   route('GET', '/api/referees', 'assignor', async ({ user }) => ({
-    referees: db.prepare(`SELECT id, name, email, level, phone, address, rating, ussf_id, ussf_checked_at, active, lat, lng, geo_address FROM users WHERE league_id = ? AND role = 'referee' ORDER BY active DESC, name`).all(user.league_id)
+    referees: db.prepare(`SELECT ${REF_COLS} FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' ORDER BY (m.active AND u.active) DESC, u.name`).all(user.league_id)
       .map(refereeView),
     invites: db.prepare(`SELECT id, name, email, role, expires_at AS expiresAt FROM invites
       WHERE league_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id DESC`).all(user.league_id, now()),
@@ -764,13 +812,13 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const slot = slotForLeague(id(params.id), user.league_id);
     const game = gameById(slot.game_id);
     const level = rules.parseLevel(game.level);
-    const people = db.prepare(`SELECT id, name, level, rating, address, lat, lng, geo_address FROM users WHERE league_id = ? AND role = 'referee' AND active = 1
-      AND id NOT IN (SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL AND id <> ?)`).all(user.league_id, game.id, slot.id);
+    const people = db.prepare(`SELECT u.id, u.name, u.level, m.rating, u.address, u.lat, u.lng, u.geo_address FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1
+      AND u.id NOT IN (SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL AND id <> ?)`).all(user.league_id, game.id, slot.id);
     const park = venueSpot(user.league_id, game.venue);
     const candidates = people.map(({ address, lat, lng, geo_address: geoAddress, ...person }) => {
       const held = heldGames(person.id);
       return { ...person, miles: milesBetween(park, spotOf({ address, lat, lng, geo_address: geoAddress })), fit: person.rating ? rules.fitFor(person.rating, slot.role, level) : 'unrated',
-        reason: rules.blocker({ game, otherGames: held, availability: availabilityFor(person.id, game.date) }),
+        reason: rules.blocker({ game, otherGames: held, availability: availabilityFor(person.id, game.date, game.league_id) }),
         gamesThatDay: held.filter((g) => g.date === game.date).length };
     }).sort((a, b) => Boolean(a.reason) - Boolean(b.reason) || rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit]
       || rules.distanceBand(a.miles) - rules.distanceBand(b.miles)
@@ -782,7 +830,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   function makeOffer(slotId, refereeId, actor) {
     const slot = slotForLeague(slotId, actor.league_id);
     const game = gameById(slot.game_id);
-    const target = db.prepare(`SELECT id, name, email FROM users WHERE id = ? AND league_id = ? AND role = 'referee' AND active = 1`).get(refereeId, actor.league_id);
+    const target = db.prepare(`SELECT u.id, u.name, u.email FROM ${REF_FROM} WHERE u.id = ? AND m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1`).get(refereeId, actor.league_id);
     if (!target) throw new HttpError(404, 'That referee was not found.');
     if (db.prepare('SELECT 1 FROM slots WHERE game_id = ? AND user_id = ? AND id <> ?').get(game.id, target.id, slot.id)) {
       throw new HttpError(409, `${target.name} is already on this game.`);
@@ -813,9 +861,9 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const games = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date >= ?`).all(user.league_id, todayText())
       .map((game) => ({ game, level: rules.parseLevel(game.level) }))
       .sort((a, b) => rules.gamePriority(b.level) - rules.gamePriority(a.level) || a.game.date.localeCompare(b.game.date) || a.game.start_min - b.game.start_min || a.game.id - b.game.id);
-    const referees = db.prepare(`SELECT id, name, rating, address, lat, lng, geo_address FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND rating IS NOT NULL`).all(user.league_id)
+    const referees = db.prepare(`SELECT u.id, u.name, m.rating, u.address, u.lat, u.lng, u.geo_address FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1 AND m.rating IS NOT NULL`).all(user.league_id)
       .map(({ address, lat, lng, geo_address: geoAddress, ...r }) => ({ ...r, spot: spotOf({ address, lat, lng, geo_address: geoAddress }) }));
-    const unrated = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE league_id = ? AND role = 'referee' AND active = 1 AND rating IS NULL`).get(user.league_id).n;
+    const unrated = db.prepare(`SELECT COUNT(*) AS n FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1 AND m.rating IS NULL`).get(user.league_id).n;
     const held = new Map(referees.map((r) => [r.id, heldGames(r.id)])); // grows as suggestions are made, so one person is not double-booked
     const roleOrder = { CR: 0, AR1: 1, AR2: 2 };
     const picks = [];
@@ -828,7 +876,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
         const options = referees.filter((r) => !onGame.has(r.id))
           .map((r) => ({ r, fit: rules.fitFor(r.rating, slot.role, level), mine: held.get(r.id), miles: milesBetween(park, r.spot) }))
           .filter((o) => o.fit === 'fit' || o.fit === 'stretch')
-          .filter((o) => !rules.blocker({ game, otherGames: o.mine, availability: availabilityFor(o.r.id, game.date) }))
+          .filter((o) => !rules.blocker({ game, otherGames: o.mine, availability: availabilityFor(o.r.id, game.date, game.league_id) }))
           .sort((a, b) => rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit] || rules.distanceBand(a.miles) - rules.distanceBand(b.miles) || a.r.rating - b.r.rating
             || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.mine.filter((g) => g.date === game.date).length - b.mine.filter((g) => g.date === game.date).length || a.mine.length - b.mine.length || a.r.name.localeCompare(b.r.name));
         const best = options[0];
@@ -873,7 +921,12 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   });
 
   /* ---------- referee side ---------- */
-  route('GET', '/api/my/games', 'referee', async ({ user }) => ({ games: gamesView(user.league_id, { onlyUserId: user.id }) }));
+  // A referee sees their games from every league they work for, each labelled with its club.
+  route('GET', '/api/my/games', 'referee', async ({ user }) => ({
+    games: user.leagues.flatMap((league) => gamesView(league.id, { onlyUserId: user.id }).map((g) => ({ ...g, club: league.name })))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start || a.id - b.id),
+    clubs: user.leagues.map((l) => l.name),
+  }));
 
   // Accepting or declining an offer. Used by the signed-in Home page and by the link in the offer email.
   function answerOffer(slot, person, answer) {
@@ -893,7 +946,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     return { slot: { id: slot.id, status: 'open' } };
   }
 
-  route('POST', '/api/slots/:id/respond', 'referee', async ({ params, body, user }) => answerOffer(slotForLeague(id(params.id), user.league_id), user, body.answer));
+  route('POST', '/api/slots/:id/respond', 'referee', async ({ params, body, user }) => answerOffer(slotForUser(id(params.id), user), user, body.answer));
 
   /* ---------- answering an offer from the email link (no sign-in) ---------- */
   // The link is the proof of who is answering, so it works for one offer only: it dies when the offer is answered,
@@ -903,10 +956,11 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const link = db.prepare(`SELECT l.slot_id, l.user_id FROM offer_links l JOIN users u ON u.id = l.user_id
       WHERE l.token_hash = ? AND l.expires_at > ? AND u.active = 1`).get(auth.fingerprint(token), now());
     if (!link) throw new HttpError(404, 'This link is no longer valid. The offer may have been answered, withdrawn or expired.');
-    const person = db.prepare(`SELECT u.id, u.name, u.league_id, l.name AS league_name FROM users u JOIN leagues l ON l.id = u.league_id WHERE u.id = ?`).get(link.user_id);
-    const slot = slotForLeague(link.slot_id, person.league_id);
-    if (slot.user_id !== person.id || slot.status !== 'offered') throw new HttpError(404, 'This link is no longer valid. The offer may have been answered, withdrawn or expired.');
-    return { person, slot };
+    const slot = db.prepare(`SELECT s.*, g.league_id, g.date, g.start_min, lg.name AS league_name FROM slots s JOIN games g ON g.id = s.game_id JOIN leagues lg ON lg.id = g.league_id WHERE s.id = ?`).get(link.slot_id);
+    const person = db.prepare('SELECT u.id, u.name FROM users u WHERE u.id = ?').get(link.user_id);
+    const member = slot && db.prepare('SELECT 1 FROM memberships WHERE user_id = ? AND league_id = ? AND active = 1').get(person.id, slot.league_id);
+    if (!slot || !member || slot.user_id !== person.id || slot.status !== 'offered') throw new HttpError(404, 'This link is no longer valid. The offer may have been answered, withdrawn or expired.');
+    return { person: { ...person, league_name: slot.league_name }, slot };
   };
 
   route('GET', '/api/offer-links/:token', 'none', async ({ params, ip }) => {
@@ -926,7 +980,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
 
   // Anyone who just changed a slot can put it back, for a minute.
   route('POST', '/api/slots/:id/undo', 'any', async ({ params, user }) => {
-    const slot = slotForLeague(id(params.id), user.league_id);
+    const slot = slotForUser(id(params.id), user);
     if (slot.undo_by !== user.id || !slot.undo_until || slot.undo_until < now()) throw new HttpError(409, 'It is too late to undo that.');
     db.prepare(`UPDATE slots SET user_id = ?, status = ?, fee = ?, undo_user_id = NULL, undo_status = NULL, undo_fee = NULL, undo_by = NULL, undo_until = NULL WHERE id = ?`)
       .run(slot.undo_user_id, slot.undo_status, slot.undo_fee, slot.id);
@@ -939,27 +993,38 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     return { slot: { id: slot.id, status: slot.undo_status } };
   });
 
+  // Availability is saved once and shows to every league the referee works for (scope 0, "all my clubs"). A referee can instead set a day
+  // for one club only (scope = that league's id); that club then uses it in place of the all-clubs entry for the day.
+  const availabilityScope = (raw, user) => {
+    const scope = raw === undefined || raw === null || raw === '' ? 0 : Number(raw);
+    if (scope !== 0 && !user.leagues.some((l) => l.id === scope)) throw new HttpError(400, 'Choose all your clubs, or one of your own clubs.');
+    return scope;
+  };
   route('GET', '/api/availability', 'referee', async ({ query, user }) => {
     const from = query.get('from') || '0000-01-01';
     const to = query.get('to') || '9999-12-31';
     if (!rules.isDate(from) || !rules.isDate(to)) throw new HttpError(400, 'Dates are not valid.');
-    return { days: db.prepare(`SELECT date, status, from_min AS "from", to_min AS "to" FROM availability WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date`).all(user.id, from, to) };
+    const scope = availabilityScope(query.get('scope'), user);
+    const rows = (s) => db.prepare(`SELECT date, status, from_min AS "from", to_min AS "to" FROM availability WHERE user_id = ? AND scope = ? AND date BETWEEN ? AND ? ORDER BY date`).all(user.id, s, from, to);
+    // `base` is what the all-clubs calendar says, shown behind a single club's calendar so it is clear what that club inherits.
+    return { scope, days: rows(scope), base: scope ? rows(0) : [], clubs: user.leagues };
   });
 
   route('PUT', '/api/availability/:date', 'referee', async ({ params, body, user }) => {
     if (!rules.isDate(params.date)) throw new HttpError(400, 'Date is not valid.');
     const problem = rules.checkAvailability(body);
     if (problem) throw new HttpError(400, problem);
+    const scope = availabilityScope(body.scope, user);
     const partial = body.status === 'partial';
-    db.prepare(`INSERT INTO availability (user_id, date, status, from_min, to_min) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (user_id, date) DO UPDATE SET status = excluded.status, from_min = excluded.from_min, to_min = excluded.to_min`)
-      .run(user.id, params.date, body.status, partial ? body.from : null, partial ? body.to : null);
-    return { day: { date: params.date, status: body.status, from: partial ? body.from : null, to: partial ? body.to : null } };
+    db.prepare(`INSERT INTO availability (user_id, date, scope, status, from_min, to_min) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (user_id, date, scope) DO UPDATE SET status = excluded.status, from_min = excluded.from_min, to_min = excluded.to_min`)
+      .run(user.id, params.date, scope, body.status, partial ? body.from : null, partial ? body.to : null);
+    return { day: { date: params.date, scope, status: body.status, from: partial ? body.from : null, to: partial ? body.to : null } };
   });
 
-  route('DELETE', '/api/availability/:date', 'referee', async ({ params, user }) => {
+  route('DELETE', '/api/availability/:date', 'referee', async ({ params, query, user }) => {
     if (!rules.isDate(params.date)) throw new HttpError(400, 'Date is not valid.');
-    db.prepare('DELETE FROM availability WHERE user_id = ? AND date = ?').run(user.id, params.date);
+    db.prepare('DELETE FROM availability WHERE user_id = ? AND date = ? AND scope = ?').run(user.id, params.date, availabilityScope(query.get('scope'), user));
     return { ok: true };
   });
 

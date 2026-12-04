@@ -73,9 +73,11 @@ function addTestData(db, leagueId, { today = new Date() } = {}) {
     const ids = REFEREES.map(([name, rating], i) => {
       const address = `${100 + i * 37} ${STREETS[i % STREETS.length]}, ${CITIES[i % CITIES.length]}, CA`;
       const [lat, lng] = CITY_SPOTS[CITIES[i % CITIES.length]];
-      return Number(db.prepare(
-        'INSERT INTO users (league_id, email, name, role, level, phone, address, rating, password_hash, lat, lng, geo_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(leagueId, emailFor(name), name, 'referee', '', `(916) 555-01${pad(i)}`, address, rating, hash, lat + ((i * 7) % 9 - 4) * 0.012, lng + ((i * 5) % 9 - 4) * 0.012, address).lastInsertRowid);
+      const id = Number(db.prepare(
+        'INSERT INTO users (league_id, email, name, role, level, phone, address, password_hash, lat, lng, geo_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(leagueId, emailFor(name), name, 'referee', '', `(916) 555-01${pad(i)}`, address, hash, lat + ((i * 7) % 9 - 4) * 0.012, lng + ((i * 5) % 9 - 4) * 0.012, address).lastInsertRowid);
+      db.prepare('INSERT INTO memberships (user_id, league_id, rating) VALUES (?, ?, ?)').run(id, leagueId, rating);
+      return id;
     });
     for (const [venue, [address, lat, lng]] of Object.entries(VENUE_SPOTS)) {
       db.prepare('INSERT INTO venues (league_id, name, address, lat, lng, geo_address) VALUES (?, ?, ?, ?, ?, ?)').run(leagueId, venue, address, lat, lng, address);

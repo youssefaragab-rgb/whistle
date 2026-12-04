@@ -45,9 +45,21 @@ function createSession(db, userId, now = Date.now()) {
 // The signed-in person for this token, or null. Inactive people cannot sign in.
 function userForSession(db, token, now = Date.now()) {
   if (!token) return null;
-  return db.prepare(`SELECT u.id, u.league_id, u.email, u.name, u.role, u.level, l.name AS league_name
+  const user = db.prepare(`SELECT u.id, u.league_id, u.email, u.name, u.role, u.level, l.name AS league_name
     FROM sessions s JOIN users u ON u.id = s.user_id JOIN leagues l ON l.id = u.league_id
     WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`).get(fingerprint(token), now) || null;
+  return user && withClubs(db, user);
+}
+
+// The leagues a referee currently works for (an active membership in each). A referee with none cannot sign in.
+// league_id is a league they work for (the first one if their original league no longer counts), and leagues lists all of them.
+function withClubs(db, user) {
+  if (user.role !== 'referee') return { ...user, leagues: [{ id: user.league_id, name: user.league_name }] };
+  const leagues = db.prepare(`SELECT l.id, l.name FROM memberships m JOIN leagues l ON l.id = m.league_id
+    WHERE m.user_id = ? AND m.active = 1 ORDER BY l.name`).all(user.id);
+  if (!leagues.length) return null;
+  const home = leagues.find((l) => l.id === user.league_id) || leagues[0];
+  return { ...user, league_id: home.id, league_name: leagues.map((l) => l.name).join(', '), leagues };
 }
 
 const endSession = (db, token) => db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(fingerprint(token));
@@ -96,5 +108,5 @@ function createLimiter({ limit, windowMs }) {
 
 module.exports = {
   SESSION_COOKIE, hashPassword, verifyPassword, DUMMY_HASH, checkPassword, newToken, fingerprint,
-  createSession, userForSession, endSession, purgeExpired, parseCookies, sessionCookie, clearCookie, createLimiter,
+  createSession, userForSession, withClubs, endSession, purgeExpired, parseCookies, sessionCookie, clearCookie, createLimiter,
 };

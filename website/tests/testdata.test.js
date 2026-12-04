@@ -25,9 +25,9 @@ test('adds rated made-up referees and two weekends of games, clearly labelled', 
   assert.deepEqual(made, { referees: 19, games: 23, presets: 2 });
   assert.equal(hasTestData(db, leagueId), true);
 
-  const testers = db.prepare(`SELECT * FROM users WHERE email LIKE ?`).all(`%@${TEST_DOMAIN}`);
+  const testers = db.prepare(`SELECT u.*, m.rating, m.league_id AS member_of FROM users u JOIN memberships m ON m.user_id = u.id WHERE u.email LIKE ?`).all(`%@${TEST_DOMAIN}`);
   assert.equal(testers.length, 19);
-  assert.ok(testers.every((u) => u.role === 'referee' && u.active === 1 && u.league_id === leagueId), 'all active referees in this league');
+  assert.ok(testers.every((u) => u.role === 'referee' && u.active === 1 && u.league_id === leagueId && u.member_of === leagueId), 'all active referees in this league, with a membership there');
   assert.ok(testers.every((u) => rules.RATINGS.includes(u.rating)), 'every one has a rating from 100 to 400');
   assert.deepEqual([...new Set(testers.map((u) => u.rating))].sort((a, b) => a - b), rules.RATINGS, 'every rating is used');
   assert.ok(testers.every((u) => u.phone && u.address), 'phone and address are filled in');

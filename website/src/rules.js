@@ -6,7 +6,7 @@ const FEES = { CR: 85, AR1: 60, AR2: 70 }; // default pay per role; each league 
 const clock = (m) => `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`;
 
 // Why this referee cannot work this game, or '' if they can.
-//   game          { id, date, start_min }
+//   game          { id, date, start_min, league_id }
 //   otherGames    games the referee already holds (offered or confirmed)
 //   availability  their entry for that date, or null if they have not set one
 function blocker({ game, otherGames = [], availability = null, gameLength = GAME_LENGTH }) {
@@ -14,7 +14,9 @@ function blocker({ game, otherGames = [], availability = null, gameLength = GAME
   const lengthOf = (g) => g.length_min ?? gameLength;
   const clash = otherGames.find((other) => other.id !== game.id && other.date === game.date
     && game.start_min < other.start_min + lengthOf(other) && other.start_min < game.start_min + lengthOf(game));
-  if (clash) return `Already on the ${clock(clash.start_min)} game`;
+  // A game for ANOTHER league is shown the same way as a block the referee set themselves: that league's details stay private.
+  if (clash) return clash.league_id !== undefined && game.league_id !== undefined && clash.league_id !== game.league_id
+    ? 'Marked not available' : `Already on the ${clock(clash.start_min)} game`;
   if (!availability) return ''; // nothing set: no restriction
   if (availability.status === 'out') return 'Marked not available';
   if (availability.status === 'partial'
