@@ -323,7 +323,8 @@ body.auth { display: block; }
 .dd-option input:focus-visible + .tick { outline: 2px solid var(--focus); outline-offset: 2px; }
 .dd-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.filter-search { flex: 1 1 220px; max-width: 320px; }
+.filter-search { flex: 1 1 360px; min-width: min(340px, 100%); max-width: 440px; } /* wide enough to show the whole placeholder text */
+#ref-count { flex: 1 1 100%; } /* the "Showing X of Y referees" line sits on its own line under the search and filters */
 /* Inside a side sheet the menu opens across the whole row, so it never runs off the edge. */
 dialog .dd-row, dialog .filter-bar { position: relative; }
 dialog .dd { position: static; }
