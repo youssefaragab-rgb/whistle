@@ -1615,3 +1615,57 @@ test('searching for a park by name suggests addresses, from Google when a key is
   assert.equal((await w2.boss.post('/api/venues/search', { query: 'x' })).status, 502, 'a service that is down is a clear message, not a crash');
   await w2.close();
 });
+
+test('a park Whistle has never seen is found automatically: area, search, save, locate, and flagged for a check', async () => {
+  const geo = { ...fakeGeocoder(), placeSearch: 'fake', searched: [], results: [{ name: 'Cal Expo Fairgrounds', address: '1 Park Rd' }],
+    async search(q) { geo.searched.push(q); return geo.results; } };
+  geo.lookup = fakeGeocoder().lookup; // the address -> spot table
+  const w = await world({ geocoder: geo });
+  const park = async () => (await w.boss.get('/api/venues')).data.venues.find((v) => v.name === 'Cal Expo');
+
+  await w.api.idle();
+  assert.equal(geo.searched.length, 0, 'no home area set: nothing is searched');
+  assert.equal((await park()).address, '');
+
+  assert.equal((await w.boss.put('/api/area', { area: 'Sacramento, CA' })).data.area, 'Sacramento, CA');
+  await w.api.idle();
+  assert.deepEqual(geo.searched, ['Cal Expo Sacramento, CA'], 'the park name plus the home area is searched');
+  assert.deepEqual(await park(), { name: 'Cal Expo', address: '1 Park Rd', status: 'ok', auto: true, upcoming: 1, games: 1 }, 'saved, found on the map, and marked for a check');
+  assert.equal((await w.boss.get(`/api/referees/${w.people.alex}/venues`)).data.spot, 'none');
+
+  await setAddress(w, w.people.alex, 'Alex M', 'near st');
+  assert.equal((await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`)).data.candidates.find((c) => c.id === w.people.alex).miles < 2, true, 'distances work with no typing at all');
+
+  assert.deepEqual((await w.boss.post('/api/venues/confirm', { venue: 'Cal Expo' })).data, { ok: true });
+  assert.equal((await park()).auto, false, 'confirming clears the check mark');
+
+  // a new unseen park with a result whose name does not fit is not saved
+  geo.results = [{ name: 'Totally Different Stadium', address: '9 Other St' }];
+  await w.boss.post('/api/games', { home: 'A', away: 'B', date: '2026-12-06', start: 600, venue: 'Mather Field', field: '1', level: 'U12' });
+  await w.api.idle();
+  const mather = (await w.boss.get('/api/venues')).data.venues.find((v) => v.name === 'Mather Field');
+  assert.equal(mather.address, '', 'a result with a different name is not trusted');
+  const before = geo.searched.length;
+  await w.boss.post('/api/games', { home: 'C', away: 'D', date: '2026-12-07', start: 600, venue: 'Mather Field', field: '2', level: 'U12' });
+  await w.api.idle();
+  assert.equal(geo.searched.length, before, 'a park that was just tried is not searched again within a day');
+  w.clock.t += 25 * 3600 * 1000;
+  geo.results = [{ name: 'Mather Field Park', address: '1 Park Rd' }];
+  assert.equal(await w.api.findMissingParks(), 1, 'the hourly check tries again after a day');
+  assert.equal((await w.boss.get('/api/venues')).data.venues.find((v) => v.name === 'Mather Field').auto, true);
+
+  // a typed address is never overwritten by the automatic search, and another league is left alone
+  await w.boss.put('/api/venues', { venue: 'Mather Field', address: 'near st' });
+  assert.equal((await w.boss.get('/api/venues')).data.venues.find((v) => v.name === 'Mather Field').auto, false, 'typing an address clears the mark');
+  const other = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: other, email: 'boss3@example.com', name: 'Boss 3', role: 'assignor', password: PASSWORD });
+  const boss3 = await w.login('boss3@example.com');
+  assert.equal((await boss3.get('/api/area')).data.area, '', 'another league has its own area');
+  const n = geo.searched.length;
+  await boss3.post('/api/games', { home: 'A', away: 'B', date: '2026-12-06', start: 600, venue: 'Cal Expo', field: '1', level: 'U12' });
+  await w.api.idle();
+  assert.equal(geo.searched.length, n, 'a league with no area triggers no search');
+  const alex = await w.login('alex@example.com');
+  for (const [m, u] of [['get', '/api/area'], ['put', '/api/area'], ['post', '/api/venues/confirm']]) assert.equal((await alex[m](u, ...(m === 'get' ? [] : [{}]))).status, 403, `${m} ${u}`);
+  await w.close();
+});

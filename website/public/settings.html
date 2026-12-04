@@ -50,6 +50,9 @@
           <div><h2 id="parks-title">Parks</h2><p class="muted">Add each park's street address. Whistle finds it on the map once and measures how far every referee lives from it. Parks appear here as soon as a game uses them.</p></div>
           <button type="button" class="btn btn-secondary" id="retry-parks">Look up missing addresses</button>
         </div>
+        <form class="card stack" id="area-form" novalidate><label class="field" for="area">League home area<input class="input" id="area" name="area" type="text" maxlength="80" placeholder="Elk Grove, CA" autocomplete="off" aria-describedby="area-help"></label>
+          <p class="caption" id="area-help">Whistle uses this to find each new park's address by itself: it searches the park's name plus this area, saves the best match, and marks it "Auto-found" so you can check it. Leave it empty to add every park address yourself.</p>
+          <div class="row"><button type="submit" class="btn btn-secondary">Save area</button></div></form>
         <div class="list-tools"><label class="field" for="park-search">Search parks<input class="input" id="park-search" type="search" placeholder="Park name" autocomplete="off"></label></div>
         <div id="parks"></div>
       </section>

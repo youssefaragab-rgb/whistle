@@ -68,14 +68,15 @@ function openPreset(preset = null) {
 let parks = [];
 let parkQuery = '';
 const PARK_STATUS = { ok: ['Found on map', 'chip-confirmed'], none: ['No address', 'chip-open'], unlocated: ['Not found', 'chip-conflict'] };
+const parkChip = (p) => (p.auto && p.address ? '<span class="chip chip-offered">Auto-found: check it</span>' : `<span class="chip ${PARK_STATUS[p.status][1]}">${PARK_STATUS[p.status][0]}</span>`);
 
 function renderParks() {
   const shown = Filters.filterByName(parks, parkQuery);
   $('#parks').innerHTML = shown.length
     ? `<div class="card table-wrap"><table><caption class="sr-only">Parks</caption>
         <thead><tr><th scope="col">Park</th><th scope="col">Address</th><th scope="col">Map</th><th scope="col">Upcoming games</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>${shown.map((p) => `<tr><th scope="row">${esc(p.name)}</th><td>${p.address ? addressLink(p.address) : '<span class="muted">Not added</span>'}</td><td><span class="chip ${PARK_STATUS[p.status][1]}">${PARK_STATUS[p.status][0]}</span></td><td>${p.upcoming}</td>
-          <td class="right"><button type="button" class="btn btn-secondary" data-edit-park="${esc(p.name)}" aria-label="Edit address of ${esc(p.name)}">Address</button>
+        <tbody>${shown.map((p) => `<tr><th scope="row">${esc(p.name)}</th><td>${p.address ? addressLink(p.address) : '<span class="muted">Not added</span>'}</td><td>${parkChip(p)}${p.auto && p.address && p.status === 'ok' ? '<span class="caption"> on map</span>' : ''}</td><td>${p.upcoming}</td>
+          <td class="right">${p.auto && p.address ? `<button type="button" class="btn btn-secondary" data-confirm-park="${esc(p.name)}" aria-label="Confirm the address of ${esc(p.name)} is right">Looks right</button>` : ''}<button type="button" class="btn btn-secondary" data-edit-park="${esc(p.name)}" aria-label="Edit address of ${esc(p.name)}">Address</button>
           ${p.status === 'ok' ? `<button type="button" class="btn btn-secondary" data-near-park="${esc(p.name)}" aria-label="Referees closest to ${esc(p.name)}">Closest referees</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
     : parks.length ? '<div class="card empty"><h2>No parks match</h2></div>'
     : '<div class="card empty"><h2>No parks yet</h2><p class="muted">Parks appear here once games are added.</p></div>';
@@ -141,8 +142,25 @@ async function openNear(name) {
 }
 
 function main() {
+  api.get('/api/area').then((data) => { $('#area').value = data.area; });
+  $('#area-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    return busy($('[type=submit]', event.currentTarget), async () => {
+      try {
+        const data = await api.put('/api/area', { area: $('#area').value.trim() });
+        toast(data.area ? 'Saved. Parks with no address are being looked up now. Refresh in a moment to see them.' : 'Saved. New parks will not be looked up automatically.');
+        setTimeout(async () => { try { parks = (await api.get('/api/venues')).venues; renderParks(); } catch { /* the page keeps what it had */ } }, 4000);
+      } catch (error) { fail(error); }
+    });
+  });
   $('#park-search').addEventListener('input', (event) => { parkQuery = event.target.value; renderParks(); });
   $('#parks').addEventListener('click', (event) => {
+    const confirmButton = event.target.closest('[data-confirm-park]');
+    if (confirmButton) {
+      return busy(confirmButton, async () => {
+        try { await api.post('/api/venues/confirm', { venue: confirmButton.dataset.confirmPark }); parks = (await api.get('/api/venues')).venues; renderParks(); toast('Thanks, marked as checked.'); } catch (error) { fail(error); }
+      });
+    }
     const edit = event.target.closest('[data-edit-park]');
     const near = event.target.closest('[data-near-park]');
     if (edit) openPark(edit.dataset.editPark);

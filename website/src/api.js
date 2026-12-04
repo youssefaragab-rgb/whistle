@@ -339,11 +339,11 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   // Every venue the league has: the ones with a saved address, plus any venue named on a game that has no address yet.
   function venueList(leagueId) {
     const found = new Map();
-    for (const v of db.prepare('SELECT * FROM venues WHERE league_id = ?').all(leagueId)) found.set(v.name.toLowerCase(), { name: v.name, address: v.address, status: spotStatus(v), spot: spotOf(v), upcoming: 0, games: 0 });
+    for (const v of db.prepare('SELECT * FROM venues WHERE league_id = ?').all(leagueId)) found.set(v.name.toLowerCase(), { name: v.name, address: v.address, status: spotStatus(v), auto: Boolean(v.auto), spot: spotOf(v), upcoming: 0, games: 0 });
     const today = todayText();
     for (const g of db.prepare('SELECT venue, date FROM games WHERE league_id = ?').all(leagueId)) {
       const key = g.venue.toLowerCase();
-      if (!found.has(key)) found.set(key, { name: g.venue, address: '', status: 'none', spot: null, upcoming: 0, games: 0 });
+      if (!found.has(key)) found.set(key, { name: g.venue, address: '', status: 'none', auto: false, spot: null, upcoming: 0, games: 0 });
       const entry = found.get(key);
       entry.games += 1;
       if (g.date >= today) entry.upcoming += 1;
@@ -358,11 +358,73 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const name = text(body.venue ?? body.name, 'Venue', { max: 60 });
     const address = text(body.address, 'Address', { max: 200, optional: true });
     const existing = venueRow(user.league_id, name);
-    if (existing) db.prepare('UPDATE venues SET address = ? WHERE id = ?').run(address, existing.id);
+    if (existing) db.prepare('UPDATE venues SET address = ?, auto = 0 WHERE id = ?').run(address, existing.id);
     else db.prepare('INSERT INTO venues (league_id, name, address) VALUES (?, ?, ?)').run(user.league_id, name, address);
     const row = venueRow(user.league_id, name);
     const status = await locateVenue(row.id);
     return { venue: { name: row.name, address, status } };
+  });
+
+  /* ---------- finding a new park's address automatically ---------- */
+  // When a game names a park Whistle has no address for, Whistle searches "<park name> <the league's home area>", takes the first result
+  // whose name fits, saves it as the park's address (marked "auto" so the assignor can check it) and finds it on the map.
+  // It tries each park at most once a day, and never overwrites an address someone typed.
+  const AUTO_RETRY_MS = 24 * 3600 * 1000;
+  const GENERIC_WORDS = new Set(['park', 'parks', 'sports', 'sport', 'field', 'fields', 'family', 'the', 'complex', 'and']);
+  const looseWords = (value) => String(value).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w));
+  const nameFits = (wanted, found) => {
+    const need = looseWords(wanted);
+    const have = new Set(looseWords(found));
+    return !need.length || need.some((w) => have.has(w)); // a wrong park far away rarely shares the park's own name
+  };
+  const pendingAuto = new Set();
+  async function autoFindVenues(leagueId, names) {
+    const area = db.prepare('SELECT home_area FROM leagues WHERE id = ?').get(leagueId).home_area;
+    if (!area || !geocoder.search) return 0;
+    let filled = 0;
+    for (const name of [...new Set(names)].slice(0, 20)) {
+      let row = venueRow(leagueId, name);
+      if (row && row.address) continue;
+      if (row && row.auto_tried_at && row.auto_tried_at > now() - AUTO_RETRY_MS) continue;
+      if (!row) { db.prepare('INSERT INTO venues (league_id, name, address) VALUES (?, ?, ?)').run(leagueId, name, ''); row = venueRow(leagueId, name); }
+      db.prepare('UPDATE venues SET auto_tried_at = ? WHERE id = ?').run(now(), row.id);
+      let results;
+      try { results = await geocoder.search(`${name} ${area}`); } catch (error) { console.error(`[geocode] an automatic park search failed: ${error.message}`); continue; }
+      const pick = results.find((r) => nameFits(name, r.name));
+      if (!pick) continue;
+      db.prepare(`UPDATE venues SET address = ?, auto = 1 WHERE id = ? AND address = ''`).run(pick.address, row.id);
+      await locateVenue(row.id);
+      filled += 1;
+    }
+    return filled;
+  }
+  function autoFindLater(leagueId, names) {
+    const job = autoFindVenues(leagueId, names)
+      .catch((error) => console.error(`[geocode] automatic park lookup failed: ${error.message}`))
+      .finally(() => pendingAuto.delete(job));
+    pendingAuto.add(job);
+  }
+  const missingParkNames = (leagueId) => venueList(leagueId).filter((v) => !v.address).map((v) => v.name);
+  // Every league: look for parks that still have no address (run hourly by the server; each park is only tried once a day).
+  async function findMissingParks() {
+    let filled = 0;
+    for (const league of db.prepare(`SELECT id FROM leagues WHERE home_area <> ''`).all()) filled += await autoFindVenues(league.id, missingParkNames(league.id));
+    return filled;
+  }
+
+  route('GET', '/api/area', 'assignor', async ({ user }) => ({ area: db.prepare('SELECT home_area FROM leagues WHERE id = ?').get(user.league_id).home_area }));
+  route('PUT', '/api/area', 'assignor', async ({ body, user }) => {
+    const area = text(body.area, 'Area', { max: 80, optional: true });
+    db.prepare('UPDATE leagues SET home_area = ? WHERE id = ?').run(area, user.league_id);
+    if (area) autoFindLater(user.league_id, missingParkNames(user.league_id));
+    return { area };
+  });
+  // "This address is right": clears the "please check" mark on an automatically found address.
+  route('POST', '/api/venues/confirm', 'assignor', async ({ body, user }) => {
+    const row = venueRow(user.league_id, text(body.venue, 'Venue', { max: 60 }));
+    if (!row) throw new HttpError(404, 'That park was not found.');
+    db.prepare('UPDATE venues SET auto = 0 WHERE id = ?').run(row.id);
+    return { ok: true };
   });
 
   // Suggests street addresses for a park from its name, so the assignor does not have to look them up. Nothing is saved here.
@@ -588,6 +650,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(gameRow, role);
       return gameRow;
     });
+    autoFindLater(user.league_id, [game.venue]);
     return { status: 201, data: { game: gamesView(user.league_id).find((g) => g.id === gameId) } };
   });
 
@@ -608,6 +671,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
           role: holder.role, status: holder.status, link: `${config.baseUrl}/home` }));
       }
     }
+    autoFindLater(user.league_id, [game.venue]);
     return { game: gamesView(user.league_id).find((g) => g.id === existing.id) };
   });
 
@@ -661,6 +725,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
         for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(Number(result.lastInsertRowid), role);
       }
     });
+    autoFindLater(user.league_id, fresh.map((r) => r.game.venue));
     return { status: 201, data: { imported: fresh.length, summary: importSummary(rows) } };
   });
 
@@ -956,7 +1021,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     return { tried: people.length + venues.length, found };
   }
 
-  return { handle, retryLocations, sweep: () => { auth.purgeExpired(db, now()); loginLimiter.sweep(now()); loginIpLimiter.sweep(now()); inviteLimiter.sweep(now()); resetLimiter.sweep(now()); resetEmailLimiter.sweep(now()); } };
+  return { handle, retryLocations, findMissingParks, idle: () => Promise.all([...pendingAuto]), sweep: () => { auth.purgeExpired(db, now()); loginLimiter.sweep(now()); loginIpLimiter.sweep(now()); inviteLimiter.sweep(now()); resetLimiter.sweep(now()); resetEmailLimiter.sweep(now()); } };
 }
 
 module.exports = { createApi };

@@ -144,6 +144,11 @@ const MIGRATIONS = [
    ALTER TABLE users ADD COLUMN lat REAL;
    ALTER TABLE users ADD COLUMN lng REAL;
    ALTER TABLE users ADD COLUMN geo_address TEXT NOT NULL DEFAULT '';`,
+  // 10: a league's home area (so a park found by name is the right one), and whether a park's address was found automatically
+  // and still needs the assignor's glance (auto), plus when Whistle last tried to find it (so it does not search again and again).
+  `ALTER TABLE leagues ADD COLUMN home_area TEXT NOT NULL DEFAULT '';
+   ALTER TABLE venues ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE venues ADD COLUMN auto_tried_at INTEGER;`,
 ];
 
 function open(file) {
