@@ -557,28 +557,31 @@ test('the email service driver sends the right request and reports failures', as
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 const resetToken = (message) => message.text.match(/\/reset\/(\S+)/)[1];
 
-test('an assignor can edit a referee, and only in their own league', async () => {
+test('a referee\'s personal details are theirs alone; the assignor can only rate and mark the license checked', async () => {
   const w = await world();
-  const edited = await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex Morgan', level: 'State', phone: '(916) 555-0100' });
-  assert.equal(edited.status, 200);
-  assert.deepEqual([edited.data.referee.name, edited.data.referee.level, edited.data.referee.phone], ['Alex Morgan', 'State', '(916) 555-0100']);
-  const list = (await w.boss.get('/api/referees')).data.referees;
-  assert.equal(list.find((r) => r.id === w.people.alex).phone, '(916) 555-0100');
-  assert.equal((await w.boss.put(`/api/referees/${w.people.alex}`, { name: '', level: '', phone: '' })).status, 400, 'a name is required');
-  assert.equal((await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex', phone: '<script>' })).status, 400, 'phone numbers are checked');
-  assert.equal((await w.boss.put(`/api/referees/${w.people.assignor}`, { name: 'Boss 2' })).status, 404, 'an assignor is not edited here');
   const alex = await w.login('alex@example.com');
-  assert.equal((await alex.put(`/api/referees/${w.people.dana}`, { name: 'Hacked' })).status, 403, 'referees cannot edit anyone');
+  const mine = await alex.put('/api/my/profile', { name: 'Alex Morgan', level: 'State', phone: '(916) 555-0100', address: '12 Oak St, Sacramento' });
+  assert.equal(mine.status, 200);
+  assert.deepEqual([mine.data.profile.name, mine.data.profile.level, mine.data.profile.phone], ['Alex Morgan', 'State', '(916) 555-0100']);
+  const row = (await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex);
+  assert.deepEqual([row.name, row.level, row.phone, row.address], ['Alex Morgan', 'State', '(916) 555-0100', '12 Oak St, Sacramento'], 'the assignor sees what the referee entered');
+  assert.equal((await alex.put('/api/my/profile', { name: '' })).status, 400, 'a name is required');
+  assert.equal((await alex.put('/api/my/profile', { phone: '<script>' })).status, 400, 'phone numbers are checked');
+  assert.equal((await alex.put('/api/my/profile', { level: 'Super' })).status, 400);
+  assert.equal((await alex.put('/api/my/profile', { ussfId: '12ab' })).status, 400);
 
-  const otherLeague = admin.createLeague(w.db, 'Other League');
-  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
-  const zed = admin.createUser(w.db, { leagueId: otherLeague, email: 'zed@example.com', name: 'Zed', role: 'referee', password: PASSWORD });
-  const boss2 = await w.login('boss2@example.com');
-  assert.equal((await boss2.put(`/api/referees/${w.people.alex}`, { name: 'Hacked' })).status, 404, 'another league cannot edit ours');
-  assert.equal((await w.boss.put(`/api/referees/${zed}`, { name: 'Hacked' })).status, 404, 'we cannot edit theirs');
-  assert.equal((await boss2.post(`/api/referees/${w.people.alex}/deactivate`)).status, 404);
-  assert.equal((await boss2.post(`/api/referees/${w.people.alex}/reset-link`)).status, 404);
-  assert.ok(!(await boss2.get('/api/referees')).data.referees.some((r) => r.id === w.people.alex), 'their list never shows ours');
+  // the assignor cannot change any of it, however it is sent
+  const edit = (body) => w.boss.put(`/api/referees/${w.people.alex}`, body);
+  for (const body of [{ name: 'Alex M' }, { phone: '1' }, { address: 'Elsewhere' }, { level: 'FIFA' }, { ussfId: '20001234567890' }, { name: 'Alex Morgan', phone: '555' }]) {
+    assert.equal((await edit(body)).status, 403, JSON.stringify(body));
+  }
+  const after = (await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex);
+  assert.deepEqual([after.name, after.level, after.phone, after.address], [row.name, row.level, row.phone, row.address], 'nothing changed');
+  assert.equal((await edit({ name: 'Alex Morgan', level: 'State', phone: '(916) 555-0100', address: '12 Oak St, Sacramento', rating: 200 })).status, 200, 'resending the same values is harmless');
+  assert.equal((await edit({ rating: 250 })).data.referee.rating, 250, 'the rating is the assignor\'s');
+  assert.equal((await w.boss.put(`/api/referees/${w.people.assignor}`, { rating: 100 })).status, 404, 'an assignor is not edited here');
+  assert.equal((await alex.put(`/api/referees/${w.people.dana}`, { rating: 100 })).status, 403, 'referees cannot rate anyone');
+  assert.equal((await w.boss.get('/api/my/profile')).status, 403, 'assignors have no referee profile');
   await w.close();
 });
 
@@ -852,7 +855,7 @@ test('a game can be deleted only when no referee is on it, and only in its own l
 
 test('the assignor sees a referee\'s details and upcoming games, and can unassign one game or several', async () => {
   const w = await world();
-  await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', level: 'State', phone: '916 555 0100', address: '12 Oak St, Sacramento' });
+  await (await w.login('alex@example.com')).put('/api/my/profile', { level: 'State', phone: '916 555 0100', address: '12 Oak St, Sacramento' });
   const later = await second(w);
   const past = await second(w, { date: '2026-11-20', start: 600 }); // before the pretend "today" of 2026-12-01
   await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
@@ -1371,28 +1374,31 @@ test('the sample schedule file imports with presets named Base and High Level, a
   await w.close();
 });
 
-test('a referee\'s license level is one of the US Soccer levels, and the US Soccer ID can be marked checked', async () => {
+test('a referee\'s license level is one of the US Soccer levels, and each assignor marks the US Soccer ID checked for themselves', async () => {
   const w = await world();
-  const put = (body) => w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', ...body });
-  for (const level of ['Grassroots', 'Regional', 'State', 'National', 'Pro', 'FIFA']) assert.equal((await put({ level })).status, 200, level);
-  assert.equal((await put({ level: 'Super' })).status, 400);
-  assert.equal((await put({ level: '' })).data.referee.level, '', 'a level can be cleared');
+  const alex = await w.login('alex@example.com');
+  const mine = (body) => alex.put('/api/my/profile', body);
+  const check = (body) => w.boss.put(`/api/referees/${w.people.alex}`, body);
+  for (const level of ['Grassroots', 'Regional', 'State', 'National', 'Pro', 'FIFA']) assert.equal((await mine({ level })).status, 200, level);
+  assert.equal((await mine({ level: 'Super' })).status, 400);
+  assert.equal((await mine({ level: '' })).data.profile.level, '', 'a level can be cleared');
 
-  const set = await put({ level: 'National', ussfId: '2000-1234 5678-9012' });
-  assert.equal(set.data.referee.ussfId, '2000123456789012', 'dashes and spaces are removed');
-  assert.equal(set.data.referee.ussfCheckedAt, null, 'a new ID starts unchecked');
-  assert.equal((await put({ ussfId: '12ab' })).status, 400);
-  assert.equal((await put({ ussfId: '123' })).status, 400);
-  const checked = await put({ ussfId: '2000123456789012', ussfChecked: true });
+  const set = await mine({ level: 'National', ussfId: '2000-1234 5678-9012' });
+  assert.equal(set.data.profile.ussfId, '2000123456789012', 'dashes and spaces are removed');
+  assert.equal((await mine({ ussfId: '12ab' })).status, 400);
+  assert.equal((await mine({ ussfId: '123' })).status, 400);
+  assert.equal((await w.boss.get('/api/referees')).data.referees[0].ussfCheckedAt, null, 'a new ID starts unchecked');
+  const checked = await check({ ussfChecked: true });
   assert.equal(checked.data.referee.ussfCheckedAt, w.clock.t, 'the day it was checked is recorded');
   w.clock.t += 86400000;
-  assert.equal((await put({ ussfId: '2000123456789012', ussfChecked: true })).data.referee.ussfCheckedAt, checked.data.referee.ussfCheckedAt, 'checking again keeps the first date');
-  assert.equal((await put({ ussfId: '2000123456789013' })).data.referee.ussfCheckedAt, null, 'changing the ID clears the check');
-  assert.equal((await put({ ussfId: '', ussfChecked: true })).status, 400, 'cannot mark an empty ID as checked');
-  assert.equal((await put({ ussfChecked: false })).data.referee.ussfCheckedAt, null);
-  assert.equal((await w.boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex).ussfId, '2000123456789013');
-  const alex = await w.login('alex@example.com');
-  assert.equal((await alex.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', ussfChecked: true, ussfId: '2000123456789013' })).status, 403, 'referees cannot mark themselves checked');
+  assert.equal((await check({ ussfChecked: true })).data.referee.ussfCheckedAt, checked.data.referee.ussfCheckedAt, 'checking again keeps the first date');
+  await mine({ ussfId: '2000123456789013' });
+  assert.equal((await w.boss.get('/api/referees')).data.referees[0].ussfCheckedAt, null, 'when the referee changes the ID, the check is cleared');
+  assert.equal((await check({ ussfChecked: true })).data.referee.ussfCheckedAt, w.clock.t);
+  assert.equal((await check({ ussfChecked: false })).data.referee.ussfCheckedAt, null);
+  await mine({ ussfId: '' });
+  assert.equal((await check({ ussfChecked: true })).status, 400, 'cannot mark an empty ID as checked');
+  assert.equal((await alex.put(`/api/referees/${w.people.alex}`, { ussfChecked: true })).status, 403, 'referees cannot mark themselves checked');
   await w.close();
 });
 
@@ -1417,7 +1423,12 @@ function fakeGeocoder() {
     } };
   return geo;
 }
-const setAddress = (w, id, name, address) => w.boss.put(`/api/referees/${id}`, { name, address });
+// A referee enters their own address (assignors cannot). Signs in as that referee, then saves it on their profile.
+async function setAddress(w, id, name, address) {
+  const email = w.db.prepare('SELECT email FROM users WHERE id = ?').get(id).email;
+  const saved = await (await w.login(email)).put('/api/my/profile', { address });
+  return { status: saved.status, data: { referee: saved.data.profile } };
+}
 
 test('distance in miles is straight-line, rounded to a tenth, and the near / middle / far steps', () => {
   assert.equal(milesBetween({ lat: 38.60, lng: -121.40 }, { lat: 38.60, lng: -121.40 }), 0);
@@ -1815,5 +1826,16 @@ test('one league cannot reach another league\'s referee, even one they share not
   assert.equal((await w.bossB.get('/api/referees')).data.referees.some((r) => r.id === dana), false);
   assert.equal((await w.alex.get('/api/my/games')).data.games.every((g) => ['Capital League', 'Club B'].includes(g.club)), true);
   assert.equal((await w.alex.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex })).status, 403, 'a referee cannot offer');
+  await w.close();
+});
+
+test('a shared referee\'s details are the same for every league and neither assignor can change them', async () => {
+  const w = await twoClubs();
+  await w.alex.put('/api/my/profile', { phone: '(916) 555-0111', level: 'Regional' });
+  for (const boss of [w.boss, w.bossB]) {
+    const row = (await boss.get('/api/referees')).data.referees.find((r) => r.id === w.people.alex);
+    assert.deepEqual([row.phone, row.level], ['(916) 555-0111', 'Regional']);
+    assert.equal((await boss.put(`/api/referees/${w.people.alex}`, { phone: '000' })).status, 403);
+  }
   await w.close();
 });

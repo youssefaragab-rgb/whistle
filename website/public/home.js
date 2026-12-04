@@ -61,23 +61,14 @@ function render() {
     : '<div class="card empty"><h3>No offers waiting</h3><p class="muted">New offers from your assignor show up here.</p><a class="btn btn-primary" href="/availability">Update availability</a></div>';
 }
 
-async function myAddress() {
-  const box = $('#my-address');
-  const show = (data) => {
-    $('#address-input').value = data.address;
-    $('#address-note').textContent = data.spot === 'ok' ? 'Found on the map. Your assignor can see how far you live from each park.' : data.spot === 'unlocated' ? 'We could not find that address on the map. Check the street, city and state.' : 'Add your home address so your assignor can offer you games close to home.';
-  };
-  show(await api.get('/api/my/address'));
-  $('#address-form', box).addEventListener('submit', async (event) => {
-    event.preventDefault();
-    await busy($('[type=submit]', box), async () => {
-      try { const data = await api.put('/api/my/address', { address: $('#address-input').value.trim() }); show(data); toast(data.spot === 'unlocated' ? 'Saved, but the address could not be found.' : 'Address saved.'); } catch (error) { fail(error); }
-    });
-  });
+// Referees with no home address on file are pointed to their Profile page, where it is entered.
+async function addressNudge() {
+  const { profile } = await api.get('/api/my/profile');
+  $('#my-address').hidden = Boolean(profile.address);
 }
 
 function main() {
-  myAddress().catch(fail);
+  addressNudge().catch(fail);
   mineF = mountMineFilters($('#mine-bar'), { status: true }, render);
   $('#offers').addEventListener('click', async (event) => {
     const button = event.target.closest('[data-answer]');

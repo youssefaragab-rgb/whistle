@@ -9,7 +9,7 @@ const NAV = {
     { label: 'Money', items: [['Pay', 'dollar'], ['Reports', 'chart']] },
     { items: [['Files', 'file', '/files'], ['Settings', 'gear', '/settings']] },
   ],
-  referee: [{ items: [['Home', 'home', '/home', 'offers'], ['Availability', 'cal', '/availability'], ['Pay', 'dollar', '/pay'], ['Inbox', 'chat']] }],
+  referee: [{ items: [['Home', 'home', '/home', 'offers'], ['Availability', 'cal', '/availability'], ['Pay', 'dollar', '/pay'], ['Profile', 'users', '/profile'], ['Inbox', 'chat']] }],
 };
 const BADGE_LABEL = { openSlots: 'open slots', offers: 'offers to answer' };
 

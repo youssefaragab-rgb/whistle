@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whistle · Profile</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Public+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+</head>
+<body data-page="Profile">
+<a class="skip" href="#main">Skip to main content</a>
+<div class="shell">
+  <header class="sidebar"></header>
+  <main id="main" tabindex="-1">
+    <div class="page">
+      <header><h1>Profile</h1><p class="muted">Your details are yours to keep up to date. Every assignor you work for can see them, but only you can change them.</p></header>
+      <form class="card settings-form" id="profile-form" novalidate>
+        <label class="field" for="p-name">Name<input class="input" id="p-name" name="name" type="text" maxlength="80" autocomplete="name"></label>
+        <p><span class="caption">Email</span><br><strong id="p-email"></strong></p>
+        <label class="field" for="p-phone">Phone<input class="input" id="p-phone" name="phone" type="tel" maxlength="30" autocomplete="tel"></label>
+        <label class="field" for="p-address">Home address<input class="input" id="p-address" name="address" type="text" maxlength="200" autocomplete="street-address" placeholder="1600 Exposition Blvd, Sacramento, CA" aria-describedby="p-address-help"></label>
+        <p class="caption" id="p-address-help"></p>
+        <div id="p-level"></div>
+        <label class="field" for="p-ussf">US Soccer ID<input class="input" id="p-ussf" name="ussfId" type="text" inputmode="numeric" maxlength="40" autocomplete="off" aria-describedby="p-ussf-help"></label>
+        <p class="caption" id="p-ussf-help">Each assignor checks your license on US Soccer's own system and marks it checked for their league. If you change your ID they check it again.</p>
+        <p class="error" id="form-error" role="alert"></p>
+        <div class="row"><button type="submit" class="btn btn-cta">Save details</button></div>
+      </form>
+    </div>
+  </main>
+</div>
+<dialog class="sheet" id="sheet"></dialog>
+<div class="toast-region" aria-live="polite"></div>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
+<script src="/ui.js"></script>
+<script src="/profile.js"></script>
+</body>
+</html>

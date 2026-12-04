@@ -522,41 +522,60 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     return { address, spot: await locateUser(user.id) };
   });
 
+  // An assignor can change only what belongs to their own league: the rating and the "license checked" mark. A referee's name,
+  // phone, address, license level and US Soccer ID are theirs alone (see /api/my/profile), because a referee can work for several
+  // leagues. Sending one of those with a different value is refused, so an old page cannot change them by accident.
   route('PUT', '/api/referees/:id', 'assignor', async ({ params, body, user }) => {
     const person = refereeInLeague(params.id, user.league_id);
-    const name = text(body.name, 'Name', { max: 80 });
-    // The US Soccer license level is one of a fixed list. Whistle cannot look a license up from its ID, so the assignor
-    // enters the ID, picks the level, and marks the license as checked once they have seen it on US Soccer's own system.
-    const level = text(body.level, 'Level', { max: 40, optional: true });
+    const own = { name: person.name, level: person.level, phone: person.phone, address: person.address, ussfId: person.ussf_id };
+    for (const [field, current] of Object.entries(own)) {
+      if (body[field] !== undefined && String(body[field]).trim() !== String(current ?? '')) {
+        throw new HttpError(403, 'Only the referee can change their own name, phone, address, license level and US Soccer ID.');
+      }
+    }
+    let checkedAt = person.ussf_checked_at;
+    if (body.ussfChecked === true) {
+      if (!person.ussf_id) throw new HttpError(400, 'The referee has not entered a US Soccer ID yet.');
+      checkedAt = checkedAt ?? now();
+    } else if (body.ussfChecked === false) {
+      checkedAt = null;
+    }
+    // The rating is chosen by the assignor only: one of 100, 150, ... 400, or empty for "not rated".
+    const rating = body.rating === undefined ? person.rating : (body.rating === null || body.rating === '' ? null : Number(body.rating));
+    if (rating !== null && !rules.RATINGS.includes(rating)) throw new HttpError(400, 'Choose a rating from 100 to 400, or leave it empty.');
+    // The rating and the license check are this league's own, private to this assignor.
+    db.prepare('UPDATE memberships SET rating = ?, ussf_checked_at = ? WHERE user_id = ? AND league_id = ?').run(rating, checkedAt, person.id, user.league_id);
+    return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
+  });
+
+  /* ---------- a referee's own details (only the referee can change these) ---------- */
+  const profileView = (row) => ({ name: row.name, email: row.email, phone: row.phone, address: row.address, level: row.level, ussfId: row.ussf_id, spot: spotStatus(row) });
+  const profileRow = (userId) => db.prepare('SELECT name, email, phone, address, level, ussf_id, lat, lng, geo_address FROM users WHERE id = ?').get(userId);
+  route('GET', '/api/my/profile', 'referee', async ({ user }) => ({ profile: profileView(profileRow(user.id)) }));
+
+  route('PUT', '/api/my/profile', 'referee', async ({ body, user }) => {
+    const row = profileRow(user.id);
+    const name = body.name === undefined ? row.name : text(body.name, 'Name', { max: 80 });
+    const phone = body.phone === undefined ? row.phone : text(body.phone, 'Phone', { max: 30, optional: true });
+    if (!/^[0-9+().\-\s]*$/.test(phone)) throw new HttpError(400, 'A phone number can only have digits, spaces and + ( ) - .');
+    const address = body.address === undefined ? row.address : text(body.address, 'Address', { max: 200, optional: true });
+    // The US Soccer license level is one of a fixed list. Whistle cannot look a license up from its ID, so the referee enters both
+    // and each assignor marks the license as checked for their own league once they have seen it on US Soccer's own system.
+    const level = body.level === undefined ? row.level : text(body.level, 'Level', { max: 40, optional: true });
     if (level && !rules.REF_LEVELS.includes(level)) throw new HttpError(400, `Choose a level from: ${rules.REF_LEVELS.join(', ')}.`);
-    let ussfId = person.ussf_id;
+    let ussfId = row.ussf_id;
     if (body.ussfId !== undefined) {
       const typed = text(body.ussfId, 'US Soccer ID', { max: 40, optional: true });
       ussfId = typed ? rules.cleanUssfId(typed) : '';
       if (ussfId === null) throw new HttpError(400, 'A US Soccer ID is 8 to 20 digits. Dashes and spaces are fine.');
     }
-    let checkedAt = person.ussf_checked_at;
-    if (ussfId !== person.ussf_id) { // a new ID has not been checked yet, by any league
-      checkedAt = null;
-      db.prepare('UPDATE memberships SET ussf_checked_at = NULL WHERE user_id = ?').run(person.id);
-    }
-    if (body.ussfChecked === true) {
-      if (!ussfId) throw new HttpError(400, 'Enter the US Soccer ID before marking it checked.');
-      checkedAt = checkedAt ?? now();
-    } else if (body.ussfChecked === false) {
-      checkedAt = null;
-    }
-    const phone = text(body.phone, 'Phone', { max: 30, optional: true });
-    if (!/^[0-9+().\-\s]*$/.test(phone)) throw new HttpError(400, 'A phone number can only have digits, spaces and + ( ) - .');
-    const address = text(body.address, 'Address', { max: 200, optional: true });
-    // The rating is chosen by the assignor only: one of 100, 150, ... 400, or empty for "not rated".
-    const rating = body.rating === undefined ? person.rating : (body.rating === null || body.rating === '' ? null : Number(body.rating));
-    if (rating !== null && !rules.RATINGS.includes(rating)) throw new HttpError(400, 'Choose a rating from 100 to 400, or leave it empty.');
-    db.prepare('UPDATE users SET name = ?, level = ?, phone = ?, address = ?, ussf_id = ? WHERE id = ?').run(name, level, phone, address, ussfId, person.id);
-    // The rating and the license check are this league's own, private to this assignor.
-    db.prepare('UPDATE memberships SET rating = ?, ussf_checked_at = ? WHERE user_id = ? AND league_id = ?').run(rating, checkedAt, person.id, user.league_id);
-    await locateUser(person.id); // a new or changed address is looked up now; if that fails the person is still saved
-    return { referee: refereeView(refereeInLeague(person.id, user.league_id)) };
+    transaction(db, () => {
+      db.prepare('UPDATE users SET name = ?, phone = ?, address = ?, level = ?, ussf_id = ? WHERE id = ?').run(name, phone, address, level, ussfId, user.id);
+      // A new ID has not been checked by anyone yet, in any league.
+      if (ussfId !== row.ussf_id) db.prepare('UPDATE memberships SET ussf_checked_at = NULL WHERE user_id = ?').run(user.id);
+    });
+    await locateUser(user.id); // a new or changed address is found on the map now; if that fails the details are still saved
+    return { profile: profileView(profileRow(user.id)) };
   });
 
   // Deactivating keeps the person and their history but stops them signing in or being offered games.

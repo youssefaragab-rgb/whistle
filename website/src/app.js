@@ -14,6 +14,7 @@ const PAGES = {
   '/home': { file: 'home.html', role: 'referee' },
   '/availability': { file: 'availability.html', role: 'referee' },
   '/pay': { file: 'pay.html', role: 'referee' },
+  '/profile': { file: 'profile.html', role: 'referee' },
   '/login': { file: 'login.html', role: null },
   '/forgot': { file: 'forgot.html', role: null },
   '/logos': { file: 'logos.html', role: null },

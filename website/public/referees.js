@@ -81,19 +81,18 @@ function showResult(result, name) {
 function manage(id) {
   const person = data.referees.find((r) => r.id === id);
   const sheet = openSheet(person.name, person.email, `
+    <dl class="details">${[['Name', person.name], ['Email', person.email], ['Phone', person.phone], ['Home address', person.address], ['US Soccer license level', person.level], ['US Soccer ID', person.ussfId]]
+      .map(([label, value]) => `<div><dt class="caption">${label}</dt><dd>${value ? (label === 'Home address' ? addressLink(value) : esc(value)) : '<span class="muted">Not added</span>'}</dd></div>`).join('')}
+      ${person.address ? `<div><dt class="caption">Address on the map</dt><dd>${person.spot === 'ok' ? 'Found' : '<span class="error">Could not be found</span>'}</dd></div>` : ''}</dl>
+    <p class="caption">These are the referee's own details. Only they can change them, on their Profile page, and they may work for other leagues too.</p>
     <form class="stack" id="edit-form" novalidate>
-      <label class="field" for="edit-name">Name<input class="input" id="edit-name" name="name" type="text" maxlength="80" value="${esc(person.name)}" autocomplete="off"></label>
-      ${pills({ name: 'level', legend: 'US Soccer license level', options: [['', 'Not set'], ...REF_LEVELS.map((l) => [l, l])], value: person.level })}
-      <label class="field" for="edit-ussf">US Soccer ID<input class="input" id="edit-ussf" name="ussfId" type="text" inputmode="numeric" maxlength="40" value="${esc(person.ussfId)}" autocomplete="off" aria-describedby="ussf-help"></label>
-      <label class="check"><input type="checkbox" name="ussfChecked"${person.ussfCheckedAt ? ' checked' : ''}> I checked this license${person.ussfCheckedAt ? ` (${new Date(person.ussfCheckedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })})` : ''}</label>
-      <p class="caption" id="ussf-help">Whistle cannot look up a license from its ID. Look the ID up on US Soccer's own system, set the level to match, then tick this box.</p>
+      <h3>Your rating and check</h3>
       ${pills({ name: 'rating', legend: 'Rating', numeric: true, options: [['', 'Not rated'], ...RATINGS.map((r) => [r, String(r)])], value: person.rating })}
-      <p class="caption">The rating ranks who to offer games to. See the guide in Files.</p>
-      <label class="field" for="edit-phone">Phone<input class="input" id="edit-phone" name="phone" type="tel" maxlength="30" value="${esc(person.phone)}" autocomplete="off"></label>
-      <label class="field" for="edit-address">Home address<input class="input" id="edit-address" name="address" type="text" maxlength="200" value="${esc(person.address)}" autocomplete="off" aria-describedby="address-help"></label>
-      <p class="caption" id="address-help">Street, city and state (for example 1600 Exposition Blvd, Sacramento, CA). Whistle finds it on the map once, to measure the distance to each park.${person.spot === 'ok' ? ' <strong>Found on the map.</strong>' : person.spot === 'unlocated' ? ' <strong class="error">Could not be found on the map. Check the spelling.</strong>' : ''}</p>
+      <p class="caption">The rating ranks who to offer games to. See the guide in Files. Only you can see the rating you give.</p>
+      <label class="check"><input type="checkbox" name="ussfChecked"${person.ussfCheckedAt ? ' checked' : ''}${person.ussfId ? '' : ' disabled'}> I checked this license${person.ussfCheckedAt ? ` (${new Date(person.ussfCheckedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })})` : ''}</label>
+      <p class="caption" id="ussf-help">${person.ussfId ? "Whistle cannot look up a license from its ID. Look the ID up on US Soccer's own system, compare the level, then tick this box. Only your league's check is recorded." : 'The referee has not entered a US Soccer ID yet.'}</p>
       <p class="error" id="edit-error" role="alert"></p>
-      <button type="submit" class="btn btn-cta">Save changes</button>
+      <button type="submit" class="btn btn-cta">Save</button>
     </form>
     <div class="stack"><h3>Closest parks</h3><div id="closest-parks"></div></div>
     <div class="stack" id="sheet-result" aria-live="polite"></div>
@@ -113,15 +112,14 @@ function manage(id) {
   const form = $('#edit-form', sheet);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const name = form.elements.name.value.trim();
-    if (!name) { $('#edit-error', sheet).textContent = 'Enter a name.'; return form.elements.name.focus(); }
+    const name = person.name;
     $('#edit-error', sheet).textContent = '';
     await busy($('[type=submit]', form), async () => {
       try {
-        const saved = await api.put(`/api/referees/${id}`, { name, level: form.elements.level.value, ussfId: form.elements.ussfId.value.trim(), ussfChecked: form.elements.ussfChecked.checked, phone: form.elements.phone.value.trim(), address: form.elements.address.value.trim(), rating: form.elements.rating.value === '' ? null : Number(form.elements.rating.value) });
+        await api.put(`/api/referees/${id}`, { ussfChecked: form.elements.ussfChecked.checked, rating: form.elements.rating.value === '' ? null : Number(form.elements.rating.value) });
         sheet.close();
         await load();
-        toast(saved.referee.spot === 'unlocated' ? `Saved ${name}, but the address could not be found on the map. Check the spelling.` : `Saved ${name}.`);
+        toast(`Saved ${name}.`);
       } catch (error) { $('#edit-error', sheet).textContent = error.message; }
     });
   });
