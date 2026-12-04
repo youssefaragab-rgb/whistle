@@ -113,7 +113,12 @@ button.stat:hover { box-shadow: var(--shadow-sheet); }
 .conflict-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); color: var(--danger); font-size: 13px; font-weight: 700; }
 
 /* ---------- Home ---------- */
-.home-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--space-5); align-items: start; }
+.home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); align-items: stretch; }
+/* The two columns are the same width, and an empty box stretches to the height of its neighbour so the page looks even. */
+#next, #offers { display: flex; flex-direction: column; flex: 1; gap: var(--space-3); }
+#next > .card.empty, #offers > .card.empty { flex: 1; justify-content: center; }
+#later:empty { display: none; } /* an empty list adds no gap under the Next game box */
+.home-grid h2, .home-grid .section-title { min-height: 32px; display: flex; align-items: center; }
 .section-title { display: flex; align-items: center; gap: var(--space-2); }
 .next-game { padding: var(--space-4); border-radius: var(--radius-lg); background: var(--teal); color: var(--on-teal); display: flex; flex-direction: column; gap: var(--space-2); }
 .next-game .game-time { font-size: 34px; line-height: 38px; }
@@ -243,6 +248,7 @@ body.auth { display: block; }
 .invite-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: var(--space-3); align-items: end; }
 .settings-form { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); max-width: 640px; }
 .settings-form fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.settings-form fieldset.pills { flex-direction: row; flex-wrap: wrap; gap: var(--space-2); } /* choice buttons sit in a row, not one per line */
 .settings-form legend { font-weight: 700; padding: 0; margin-bottom: var(--space-1); }
 .settings-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
 .note { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-4); border-color: var(--teal); }
