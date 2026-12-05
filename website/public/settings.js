@@ -3,6 +3,7 @@ const ROLES = ['CR', 'AR1', 'AR2'];
 
 function fill(settings) {
   $('#length').value = settings.gameLength;
+  $('#early').value = settings.arriveEarly;
   ROLES.forEach((role) => { $(`#fee-${role}`).value = settings.fees[role]; });
 }
 
@@ -186,6 +187,7 @@ function main() {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const gameLength = Number($('#length').value);
+    const arriveEarly = Number($('#early').value);
     const fees = Object.fromEntries(ROLES.map((role) => [role, Number($(`#fee-${role}`).value)]));
     const inputs = [...form.querySelectorAll('input')];
     inputs.forEach((i) => i.setAttribute('aria-invalid', i.value.trim() === ''));
@@ -197,7 +199,7 @@ function main() {
     $('#form-error').textContent = '';
     await busy($('[type=submit]', form), async () => {
       try {
-        fill((await api.put('/api/settings', { gameLength, fees })).settings);
+        fill((await api.put('/api/settings', { gameLength, fees, arriveEarly })).settings);
         toast('Settings saved.');
       } catch (error) {
         $('#form-error').textContent = error.message;

@@ -386,7 +386,7 @@ test('each league sets its own game length and pay, and only its assignor can ch
   const w = await world();
   const alex = await w.login('alex@example.com');
   const before = (await w.boss.get('/api/settings')).data.settings;
-  assert.deepEqual(before, { gameLength: 90, fees: { CR: 85, AR1: 60, AR2: 70 } }, 'new leagues start with the defaults');
+  assert.deepEqual(before, { gameLength: 90, arriveEarly: 30, fees: { CR: 85, AR1: 60, AR2: 70 } }, 'new leagues start with the defaults');
   assert.equal((await alex.get('/api/settings')).status, 200, 'referees can read them');
   assert.equal((await alex.put('/api/settings', { gameLength: 60, fees: { CR: 1, AR1: 1, AR2: 1 } })).status, 403, 'referees cannot change them');
 
@@ -402,9 +402,9 @@ test('each league sets its own game length and pay, and only its assignor can ch
   ]) assert.equal((await w.boss.put('/api/settings', bad)).status, 400, JSON.stringify(bad));
   assert.deepEqual((await w.boss.get('/api/settings')).data.settings, before, 'bad input changes nothing');
 
-  const saved = await w.boss.put('/api/settings', { gameLength: 60, fees: { CR: 100, AR1: 75, AR2: 80 } });
+  const saved = await w.boss.put('/api/settings', { gameLength: 60, arriveEarly: 30, fees: { CR: 100, AR1: 75, AR2: 80 } });
   assert.equal(saved.status, 200);
-  assert.deepEqual((await alex.get('/api/settings')).data.settings, { gameLength: 60, fees: { CR: 100, AR1: 75, AR2: 80 } });
+  assert.deepEqual((await alex.get('/api/settings')).data.settings, { gameLength: 60, arriveEarly: 30, fees: { CR: 100, AR1: 75, AR2: 80 } });
   assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].fee, 100, 'open slots show the new pay');
   assert.equal((await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`)).data.slot.fee, 100);
   await w.close();
@@ -449,7 +449,7 @@ test('league settings are separate for each league', async () => {
   admin.createUser(w.db, { leagueId: otherLeague, email: 'boss2@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
   const boss2 = await w.login('boss2@example.com');
   await boss2.put('/api/settings', { gameLength: 40, fees: { CR: 10, AR1: 10, AR2: 10 } });
-  assert.deepEqual((await w.boss.get('/api/settings')).data.settings, { gameLength: 90, fees: { CR: 85, AR1: 60, AR2: 70 } }, 'the other league cannot change ours');
+  assert.deepEqual((await w.boss.get('/api/settings')).data.settings, { gameLength: 90, arriveEarly: 30, fees: { CR: 85, AR1: 60, AR2: 70 } }, 'the other league cannot change ours');
   assert.equal((await boss2.get('/api/settings')).data.settings.gameLength, 40);
   await w.close();
 });
@@ -1517,6 +1517,60 @@ test('Suggest assignments prefers the nearer referee and reports the miles', asy
   const center = picks.find((p) => p.gameId === w.game.id && p.role === 'CR');
   assert.equal(center.name, 'Near Nick');
   assert.ok(center.miles < 2);
+  await w.close();
+});
+
+test('a referee who cannot drive to the park by the arrival time is shown as unavailable', async () => {
+  const geo = fakeGeocoder();
+  const w = await world({ geocoder: geo });
+  await w.boss.put('/api/venues', { venue: 'Cal Expo', address: '1 Park Rd' });
+  await setAddress(w, w.people.alex, 'Alex M', 'far st'); // about 24 miles: a 40 minute drive by the formula
+  const alex = await w.login('alex@example.com');
+  const candidate = async () => (await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`)).data.candidates.find((c) => c.id === w.people.alex);
+  assert.equal((await w.boss.get('/api/settings')).data.settings.arriveEarly, 30, 'referees are expected 30 minutes early unless changed');
+
+  // The game is at 4:30 PM, so with 30 minutes early the referee is due at 4:00 PM.
+  await alex.put('/api/availability/2026-12-05', { status: 'partial', from: 930, to: 1260 }); // free from 3:30 PM, there at 4:10 PM
+  const late = await candidate();
+  assert.equal(late.travel, 40);
+  assert.match(late.reason, /Cannot arrive by 4:00 PM.*free from 3:30 PM.*40 min/);
+  const refused = await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  assert.equal(refused.status, 409);
+
+  await alex.put('/api/availability/2026-12-05', { status: 'partial', from: 900, to: 1260 }); // free from 3:00 PM, there at 3:40 PM
+  assert.equal((await candidate()).reason, '');
+
+  // A shorter early-arrival expectation makes the 3:30 PM referee fine again; a game can set its own number.
+  await alex.put('/api/availability/2026-12-05', { status: 'partial', from: 930, to: 1260 });
+  assert.equal((await w.boss.put('/api/settings', { gameLength: 90, fees: { CR: 85, AR1: 60, AR2: 70 }, arriveEarly: 15 })).data.settings.arriveEarly, 15);
+  assert.equal((await candidate()).reason, '', 'due at 4:15 PM, there at 4:10 PM');
+  const g = w.game;
+  const own = await w.boss.put(`/api/games/${g.id}`, { home: g.home, away: g.away, date: g.date, start: g.start, level: g.level, venue: g.venue, field: g.field, arriveEarly: 45 });
+  assert.equal(own.status, 200);
+  assert.equal(own.data.game.arriveEarly, 45);
+  assert.match((await candidate()).reason, /Cannot arrive by 3:45 PM/, 'this game asks for 45 minutes early');
+  assert.equal((await w.boss.put(`/api/games/${g.id}`, { home: g.home, away: g.away, date: g.date, start: g.start, level: g.level, venue: g.venue, field: g.field, arriveEarly: 7 })).status, 400);
+  assert.equal((await w.boss.put('/api/settings', { gameLength: 90, fees: { CR: 85, AR1: 60, AR2: 70 }, arriveEarly: 200 })).status, 400);
+
+  // Nothing is blocked for people free all day, or whose address is not known.
+  await alex.put('/api/availability/2026-12-05', { status: 'all' });
+  assert.equal((await candidate()).reason, '');
+  const dana = (await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`)).data.candidates.find((c) => c.id === w.people.dana);
+  assert.equal(dana.travel, null);
+  await w.login('dana@example.com').then((d) => d.put('/api/availability/2026-12-05', { status: 'partial', from: 930, to: 1260 }));
+  assert.equal((await w.boss.get(`/api/slots/${w.slot(0).id}/candidates`)).data.candidates.find((c) => c.id === w.people.dana).reason, '', 'no address, no drive estimate, no block');
+  await w.close();
+});
+
+test('the arrive-early setting is only for the assignor of that league', async () => {
+  const w = await world();
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.put('/api/settings', { gameLength: 90, fees: { CR: 1, AR1: 1, AR2: 1 }, arriveEarly: 0 })).status, 403);
+  const other = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: other, email: 'boss2@example.com', name: 'Boss Two', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  await boss2.put('/api/settings', { gameLength: 90, fees: { CR: 1, AR1: 1, AR2: 1 }, arriveEarly: 60 });
+  assert.equal((await w.boss.get('/api/settings')).data.settings.arriveEarly, 30, 'another league cannot change ours');
   await w.close();
 });
 

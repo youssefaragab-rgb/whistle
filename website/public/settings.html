@@ -26,6 +26,12 @@
           <p class="caption" id="length-help">Games with no preset use this length to find clashes: a referee cannot take two games that overlap, and must be available for the whole game.</p>
         </fieldset>
         <fieldset>
+          <legend>Arrive early</legend>
+          <label class="field" for="early">Minutes before kickoff
+            <input class="input" id="early" name="early" type="number" min="0" max="120" step="5" inputmode="numeric" aria-describedby="early-help"></label>
+          <p class="caption" id="early-help">How early referees are expected at the park. A referee who is free only from a set time, and could not drive there by then, is shown as unavailable for that game. Whistle estimates the drive from the straight-line distance between their home and the park. A single game can set its own number when you add or edit it.</p>
+        </fieldset>
+        <fieldset>
           <legend>Default pay per game</legend>
           <div class="settings-grid">
             <label class="field" for="fee-CR">Center referee ($)<input class="input" id="fee-CR" name="CR" type="number" min="0" max="1000" step="1" inputmode="numeric"></label>

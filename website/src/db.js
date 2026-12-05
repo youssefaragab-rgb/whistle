@@ -176,6 +176,9 @@ const MIGRATIONS = [
    INSERT INTO availability_new (user_id, date, status, from_min, to_min, scope) SELECT user_id, date, status, from_min, to_min, 0 FROM availability;
    DROP TABLE availability;
    ALTER TABLE availability_new RENAME TO availability;`,
+  // 12: referees are expected to arrive some minutes before kickoff. The league sets the usual number; one game can set its own.
+  `ALTER TABLE leagues ADD COLUMN arrive_early_min INTEGER NOT NULL DEFAULT 30;
+   ALTER TABLE games ADD COLUMN arrive_early_min INTEGER;`,
 ];
 
 function open(file) {

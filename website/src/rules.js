@@ -5,11 +5,25 @@ const FEES = { CR: 85, AR1: 60, AR2: 70 }; // default pay per role; each league 
 
 const clock = (m) => `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`;
 
+// Estimated drive time in minutes from the straight-line miles: the first mile takes 4:30, each mile after that up to 6 miles
+// takes 2:15, and each mile beyond 6 takes 1:20. Part of a mile counts in proportion. The answer is rounded DOWN to a multiple of 5.
+// Returns null when the distance is not known. Change these numbers here to change every estimate.
+const FIRST_MILE_MIN = 4.5;
+const MID_MILE_MIN = 2.25;
+const LONG_MILE_MIN = 80 / 60;
+function travelMinutes(miles) {
+  if (miles === null || miles === undefined || !Number.isFinite(miles) || miles < 0) return null;
+  const minutes = FIRST_MILE_MIN * Math.min(miles, 1) + MID_MILE_MIN * Math.max(0, Math.min(miles, 6) - 1) + LONG_MILE_MIN * Math.max(0, miles - 6);
+  return Math.floor((minutes + 1e-9) / 5) * 5;
+}
+
 // Why this referee cannot work this game, or '' if they can.
 //   game          { id, date, start_min, league_id }
 //   otherGames    games the referee already holds (offered or confirmed)
 //   availability  their entry for that date, or null if they have not set one
-function blocker({ game, otherGames = [], availability = null, gameLength = GAME_LENGTH }) {
+//   travelMin     estimated drive to the park (see travelMinutes), or null if unknown
+//   earlyMin      how many minutes before the start referees are expected at the park
+function blocker({ game, otherGames = [], availability = null, gameLength = GAME_LENGTH, travelMin = null, earlyMin = 0 }) {
   // Each game can have its own length (from its preset). Two games clash when their time spans overlap.
   const lengthOf = (g) => g.length_min ?? gameLength;
   const clash = otherGames.find((other) => other.id !== game.id && other.date === game.date
@@ -22,6 +36,13 @@ function blocker({ game, otherGames = [], availability = null, gameLength = GAME
   if (availability.status === 'partial'
     && (game.start_min < availability.from_min || game.start_min + lengthOf(game) > availability.to_min)) {
     return `Only available ${clock(availability.from_min)} to ${clock(availability.to_min)}`;
+  }
+  // A referee who is free only from a set time cannot leave before it, so they must still reach the park by the arrival time.
+  if (availability.status === 'partial' && travelMin !== null) {
+    const due = game.start_min - earlyMin;
+    if (availability.from_min + travelMin > due) {
+      return `Cannot arrive by ${clock(due)}: free from ${clock(availability.from_min)}, about ${travelMin} min away`;
+    }
   }
   return '';
 }
@@ -37,7 +58,9 @@ function checkAvailability({ status, from, to }) {
 }
 
 // Checks the settings an assignor sends for their league. Returns an error message or ''.
-function checkSettings({ gameLength, fees }) {
+const checkEarly = (n) => (Number.isInteger(n) && n >= 0 && n <= 120 && n % 5 === 0 ? '' : 'Arrive early must be between 0 and 120 minutes, in 5-minute steps.');
+function checkSettings({ gameLength, fees, arriveEarly }) {
+  if (arriveEarly !== undefined && checkEarly(arriveEarly)) return checkEarly(arriveEarly);
   if (!Number.isInteger(gameLength) || gameLength < 30 || gameLength > 240 || gameLength % 5 !== 0) {
     return 'Game length must be between 30 and 240 minutes, in 5-minute steps.';
   }
@@ -103,4 +126,4 @@ const FAR_MILES = 25;
 const distanceBand = (miles) => (miles === null || miles === undefined ? 2 : miles <= NEAR_MILES ? 0 : miles <= FAR_MILES ? 1 : 2);
 
 module.exports = {
-  RATINGS, REF_LEVELS, cleanUssfId, parseLevel, fitFor, gamePriority, FIT_ORDER, NEAR_MILES, FAR_MILES, distanceBand, GAME_LENGTH, ALL_DAY, FEES, clock, blocker, checkAvailability, checkSettings, isDate };
+  RATINGS, REF_LEVELS, cleanUssfId, parseLevel, fitFor, gamePriority, FIT_ORDER, NEAR_MILES, FAR_MILES, distanceBand, GAME_LENGTH, ALL_DAY, FEES, clock, blocker, travelMinutes, checkEarly, checkAvailability, checkSettings, isDate };

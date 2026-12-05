@@ -65,7 +65,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   // A game's length and pay come from its preset if it has one, otherwise from the league's own settings.
   // Every game read here carries length_min, fee_cr, fee_ar1, fee_ar2 and preset_name.
   const GAME_COLUMNS = `g.*, COALESCE(p.game_length_min, l.game_length_min) AS length_min, COALESCE(p.fee_cr, l.fee_cr) AS fee_cr,
-    COALESCE(p.fee_ar1, l.fee_ar1) AS fee_ar1, COALESCE(p.fee_ar2, l.fee_ar2) AS fee_ar2, p.name AS preset_name`;
+    COALESCE(p.fee_ar1, l.fee_ar1) AS fee_ar1, COALESCE(p.fee_ar2, l.fee_ar2) AS fee_ar2, p.name AS preset_name,
+    COALESCE(g.arrive_early_min, l.arrive_early_min) AS early_min`;
   const GAME_JOINS = 'JOIN leagues l ON l.id = g.league_id LEFT JOIN presets p ON p.id = g.preset_id';
   const gameById = (gameId) => db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.id = ?`).get(gameId);
   const feesOf = (game) => ({ CR: game.fee_cr, AR1: game.fee_ar1, AR2: game.fee_ar2 });
@@ -73,8 +74,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     WHERE s.user_id = ? AND s.status IN ('offered', 'confirmed')`).all(userId);
   // The league's own game length and pay (used by games with no preset), set by its assignor.
   const settingsFor = (leagueId) => {
-    const row = db.prepare('SELECT game_length_min, fee_cr, fee_ar1, fee_ar2 FROM leagues WHERE id = ?').get(leagueId);
-    return { gameLength: row.game_length_min, fees: { CR: row.fee_cr, AR1: row.fee_ar1, AR2: row.fee_ar2 } };
+    const row = db.prepare('SELECT game_length_min, fee_cr, fee_ar1, fee_ar2, arrive_early_min FROM leagues WHERE id = ?').get(leagueId);
+    return { gameLength: row.game_length_min, arriveEarly: row.arrive_early_min, fees: { CR: row.fee_cr, AR1: row.fee_ar1, AR2: row.fee_ar2 } };
   };
   // A referee's availability for a day, as one league sees it: their entry for that league alone if they made one, otherwise
   // the entry that applies to all their leagues (scope 0), otherwise none.
@@ -82,7 +83,19 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const rows = db.prepare('SELECT * FROM availability WHERE user_id = ? AND date = ? AND scope IN (0, ?)').all(userId, date, leagueId ?? 0);
     return rows.find((r) => r.scope !== 0) || rows[0] || null;
   };
-  const whyBlocked = (userId, game) => rules.blocker({ game, otherGames: heldGames(userId), availability: availabilityFor(userId, game.date, game.league_id) });
+  // Estimated drive minutes from a referee's home to a game's park (straight-line miles run through the travel formula), or null if either spot is unknown.
+  const travelFor = (userId, game) => {
+    const home = db.prepare('SELECT address, lat, lng, geo_address FROM users WHERE id = ?').get(userId);
+    return rules.travelMinutes(milesBetween(venueSpot(game.league_id, game.venue), home && spotOf(home)));
+  };
+  // The one place the booking rules are asked "can this referee work this game?". `held` is the games they already hold.
+  // The drive is only worked out when it matters (the referee is free from a set time on that day).
+  const blockerFor = (userId, game, held = heldGames(userId)) => {
+    const availability = availabilityFor(userId, game.date, game.league_id);
+    const needsTravel = availability && availability.status === 'partial';
+    return rules.blocker({ game, otherGames: held, availability, travelMin: needsTravel ? travelFor(userId, game) : null, earlyMin: game.early_min ?? 0 });
+  };
+  const whyBlocked = (userId, game) => blockerFor(userId, game);
 
   function slotForLeague(slotId, leagueId) {
     const slot = db.prepare(`SELECT s.*, g.league_id, g.date, g.start_min FROM slots s JOIN games g ON g.id = s.game_id
@@ -141,10 +154,11 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       view.push({
         id: game.id, date: game.date, start: game.start_min, home: game.home, away: game.away, level: game.level,
         venue: game.venue, venueAddress: venueAddress.get(game.venue.toLowerCase()) || '', field: game.field, miles: game.miles, length: game.length_min,
+        arriveEarly: game.arrive_early_min, earlyMin: game.early_min,
         preset: game.preset_id ? { id: game.preset_id, name: game.preset_name } : null,
         slots: mine.filter((s) => !onlyUserId || s.user_id === onlyUserId).map((s) => {
           const conflict = s.user_id && s.status !== 'open'
-            ? rules.blocker({ game, otherGames: open(s.user_id), availability: availabilityFor(s.user_id, game.date, game.league_id) }) : '';
+            ? blockerFor(s.user_id, game, open(s.user_id)) : '';
           const fees = feesOf(game);
           return { id: s.id, role: s.role, status: s.status, fee: s.status === 'open' ? fees[s.role] : (s.fee ?? fees[s.role]), conflict,
             ref: s.user_id ? { id: s.user_id, name: s.ref_name } : null };
@@ -624,11 +638,11 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
 
   route('PUT', '/api/settings', 'assignor', async ({ body, user }) => {
     const fees = body.fees && typeof body.fees === 'object' ? body.fees : {};
-    const next = { gameLength: body.gameLength, fees: { CR: fees.CR, AR1: fees.AR1, AR2: fees.AR2 } };
+    const next = { gameLength: body.gameLength, fees: { CR: fees.CR, AR1: fees.AR1, AR2: fees.AR2 }, arriveEarly: body.arriveEarly ?? settingsFor(user.league_id).arriveEarly };
     const problem = rules.checkSettings(next);
     if (problem) throw new HttpError(400, problem);
-    db.prepare('UPDATE leagues SET game_length_min = ?, fee_cr = ?, fee_ar1 = ?, fee_ar2 = ? WHERE id = ?')
-      .run(next.gameLength, next.fees.CR, next.fees.AR1, next.fees.AR2, user.league_id);
+    db.prepare('UPDATE leagues SET game_length_min = ?, fee_cr = ?, fee_ar1 = ?, fee_ar2 = ?, arrive_early_min = ? WHERE id = ?')
+      .run(next.gameLength, next.fees.CR, next.fees.AR1, next.fees.AR2, next.arriveEarly, user.league_id);
     return { settings: settingsFor(user.league_id) };
   });
 
@@ -694,8 +708,11 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       presetId = whole(body.presetId, 'Preset', { min: 1, max: 1e12 });
       if (!db.prepare('SELECT 1 FROM presets WHERE id = ? AND league_id = ?').get(presetId, leagueId)) throw new HttpError(400, 'That preset was not found.');
     }
+    // Arrive-early is optional on a game: blank means "use the league's number".
+    const early = body.arriveEarly === undefined || body.arriveEarly === null || body.arriveEarly === '' ? null : body.arriveEarly;
+    if (early !== null && rules.checkEarly(early)) throw new HttpError(400, rules.checkEarly(early));
     return {
-      date: body.date, presetId,
+      date: body.date, presetId, arriveEarly: early,
       home: text(body.home, 'Home team', { max: 60 }), away: text(body.away, 'Away team', { max: 60 }),
       level: text(body.level, 'Age group and level', { max: 40, optional: true }), venue: text(body.venue, 'Venue', { max: 60 }),
       field: text(body.field, 'Field', { max: 20, optional: true }), start: whole(body.start, 'Start time', { min: 0, max: 1439 }),
@@ -711,8 +728,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('POST', '/api/games', 'assignor', async ({ body, user }) => {
     const game = gameFields(body, user.league_id);
     const gameId = transaction(db, () => {
-      const result = db.prepare(`INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles, preset_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(user.league_id, game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId);
+      const result = db.prepare(`INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles, preset_id, arrive_early_min) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(user.league_id, game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly);
       const gameRow = Number(result.lastInsertRowid);
       for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(gameRow, role);
       return gameRow;
@@ -726,8 +743,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('PUT', '/api/games/:id', 'assignor', async ({ params, body, user }) => {
     const existing = gameInLeague(params.id, user.league_id);
     const game = gameFields(body, user.league_id);
-    db.prepare('UPDATE games SET date = ?, start_min = ?, home = ?, away = ?, level = ?, venue = ?, field = ?, miles = ?, preset_id = ? WHERE id = ?')
-      .run(game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, existing.id);
+    db.prepare('UPDATE games SET date = ?, start_min = ?, home = ?, away = ?, level = ?, venue = ?, field = ?, miles = ?, preset_id = ?, arrive_early_min = ? WHERE id = ?')
+      .run(game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly, existing.id);
     // Referees on the game are told when the teams, date, time or place changed. Changing only the level or miles is not worth an email.
     const after = { ...existing, date: game.date, start_min: game.start, home: game.home, away: game.away, venue: game.venue, field: game.field };
     if (['date', 'start_min', 'home', 'away', 'venue', 'field'].some((key) => existing[key] !== after[key])) {
@@ -837,7 +854,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const candidates = people.map(({ address, lat, lng, geo_address: geoAddress, ...person }) => {
       const held = heldGames(person.id);
       return { ...person, miles: milesBetween(park, spotOf({ address, lat, lng, geo_address: geoAddress })), fit: person.rating ? rules.fitFor(person.rating, slot.role, level) : 'unrated',
-        reason: rules.blocker({ game, otherGames: held, availability: availabilityFor(person.id, game.date, game.league_id) }),
+        reason: blockerFor(person.id, game, held),
+        travel: rules.travelMinutes(milesBetween(park, spotOf({ address, lat, lng, geo_address: geoAddress }))),
         gamesThatDay: held.filter((g) => g.date === game.date).length };
     }).sort((a, b) => Boolean(a.reason) - Boolean(b.reason) || rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit]
       || rules.distanceBand(a.miles) - rules.distanceBand(b.miles)
@@ -895,7 +913,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
         const options = referees.filter((r) => !onGame.has(r.id))
           .map((r) => ({ r, fit: rules.fitFor(r.rating, slot.role, level), mine: held.get(r.id), miles: milesBetween(park, r.spot) }))
           .filter((o) => o.fit === 'fit' || o.fit === 'stretch')
-          .filter((o) => !rules.blocker({ game, otherGames: o.mine, availability: availabilityFor(o.r.id, game.date, game.league_id) }))
+          .filter((o) => !blockerFor(o.r.id, game, o.mine))
           .sort((a, b) => rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit] || rules.distanceBand(a.miles) - rules.distanceBand(b.miles) || a.r.rating - b.r.rating
             || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.mine.filter((g) => g.date === game.date).length - b.mine.filter((g) => g.date === game.date).length || a.mine.length - b.mine.length || a.r.name.localeCompare(b.r.name));
         const best = options[0];

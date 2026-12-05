@@ -84,3 +84,17 @@ test('the login limiter blocks after the limit and frees up after the window', (
   assert.equal(limiter.hit('b', 3), 0, 'other keys are not affected');
   assert.equal(limiter.hit('a', 1500), 0, 'allowed again after the window');
 });
+
+test('drive time: 4:30 for the first mile, 2:15 for each mile to 6, 1:20 beyond, rounded down to 5', () => {
+  const { travelMinutes, blocker } = require('../src/rules');
+  assert.deepEqual([0, 0.5, 1, 2, 3, 6, 7, 10, 20, 25, 50].map(travelMinutes), [0, 0, 0, 5, 5, 15, 15, 20, 30, 40, 70]);
+  assert.equal(travelMinutes(null), null);
+  assert.equal(travelMinutes(undefined), null);
+  // 11:00 AM start of availability, 50 minutes away, game at 12:00 PM, 30 minutes early: due 11:30 AM, there about 11:50 AM.
+  const game = { id: 1, date: '2026-12-05', start_min: 720 };
+  const free = { status: 'partial', from_min: 660, to_min: 1200 };
+  assert.match(blocker({ game, availability: free, travelMin: 50, earlyMin: 30 }), /Cannot arrive by 11:30 AM/);
+  assert.equal(blocker({ game, availability: free, travelMin: 30, earlyMin: 30 }), '', 'arriving exactly on time is fine');
+  assert.equal(blocker({ game, availability: { status: 'all' }, travelMin: 50, earlyMin: 30 }), '');
+  assert.equal(blocker({ game, availability: free, travelMin: null, earlyMin: 30 }), '');
+});

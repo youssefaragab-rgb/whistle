@@ -76,7 +76,7 @@ async function openAssign(slotId) {
   try { data = await api.get(`/api/slots/${slotId}/candidates`); } catch (error) { return fail(error); }
   const people = data.candidates;
   const f = Filters.newCandidateFilters();
-  const card = (r) => `<li class="person"><div><h3>${esc(r.name)}</h3><div class="caption">${r.rating ? `<strong class="fit fit-${r.fit}">${FIT_TEXT[r.fit]}</strong> · ${esc(ratingText(r.rating))}` : '<strong class="fit fit-unrated">Not rated</strong>'} · ${esc(r.level || 'No level set')}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'} that day` : ''} · ${r.miles === null ? '<span class="muted">distance unknown</span>' : `<strong class="num">${milesText(r.miles)} from the park</strong>`}</div>
+  const card = (r) => `<li class="person"><div><h3>${esc(r.name)}</h3><div class="caption">${r.rating ? `<strong class="fit fit-${r.fit}">${FIT_TEXT[r.fit]}</strong> · ${esc(ratingText(r.rating))}` : '<strong class="fit fit-unrated">Not rated</strong>'} · ${esc(r.level || 'No level set')}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'} that day` : ''} · ${r.miles === null ? '<span class="muted">distance unknown</span>' : `<strong class="num">${milesText(r.miles)} from the park</strong>${r.travel === null || r.travel === undefined ? '' : ` · about ${r.travel} min drive`}`}</div>
       ${r.reason ? `<div class="error">Conflict: ${esc(r.reason)}</div>` : '<div class="caption free">Available</div>'}</div>
       ${r.reason ? '' : `<button type="button" class="btn btn-cta" data-offer="${r.id}" data-name="${esc(r.name)}">Offer game<span class="sr-only"> to ${esc(r.name)}</span></button>`}</li>`;
   const sheet = openSheet(`Assign ${slot.role}`, `${teams(game)} · ${dayText(game.date)}, ${clock(game.start)}`,
@@ -149,6 +149,8 @@ function openGameForm(game = null) {
       ${pills({ name: 'presetId', legend: 'Preset', options: [['', 'Default'], ...view.presets.map((p) => [p.id, p.name])], value: v.preset ? v.preset.id : '' })}
       <p class="caption">${view.presets.length ? 'A preset sets the game length and what referees are paid. Default uses the numbers on your Settings page.' : 'No presets yet. Add them on the <a href="/settings">Settings page</a> to give different games their own length and pay.'}</p>
       <div class="two">${field('venue', 'Venue', 'text', 'required maxlength="60"', v.venue)}${field('field', 'Field', 'text', 'maxlength="20" placeholder="Field 1"', v.field)}</div>
+      ${field('arriveEarly', 'Arrive early, in minutes (optional)', 'number', 'min="0" max="120" step="5" inputmode="numeric" aria-describedby="early-help"', v.arriveEarly)}
+      <p class="caption" id="early-help">Leave blank to use the number on your Settings page${v.earlyMin === undefined ? '' : ` (now ${v.earlyMin} min)`}.</p>
       ${field('miles', 'Miles from the club (optional)', 'number', 'min="0" max="1000" step="1" inputmode="numeric"', v.miles)}
       <p class="error" id="form-error" role="alert"></p>
       <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="submit" class="btn btn-cta btn-block">${game ? 'Save changes' : 'Add game'}</button></div>
@@ -169,7 +171,7 @@ function openGameForm(game = null) {
     const value = Object.fromEntries(new FormData(event.target));
     const [h, m] = value.time.split(':').map(Number);
     const payload = { home: value.home, away: value.away, date: value.date, start: h * 60 + m, level: value.level, venue: value.venue, field: value.field,
-      miles: value.miles === '' ? null : Number(value.miles), presetId: value.presetId === '' || value.presetId === undefined ? null : Number(value.presetId) };
+      arriveEarly: value.arriveEarly === '' ? null : Number(value.arriveEarly), miles: value.miles === '' ? null : Number(value.miles), presetId: value.presetId === '' || value.presetId === undefined ? null : Number(value.presetId) };
     await busy($('[type=submit]', sheet), async () => {
       try {
         if (game) {
