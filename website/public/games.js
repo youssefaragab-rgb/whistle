@@ -306,7 +306,7 @@ async function openSuggest() {
   const notes = [];
   if (data.unfilled) notes.push(`${data.unfilled} open ${data.unfilled === 1 ? 'slot' : 'slots'} had no suitable free referee.`);
   if (data.unrated) notes.push(`${data.unrated} ${data.unrated === 1 ? 'referee has' : 'referees have'} no rating and ${data.unrated === 1 ? 'was' : 'were'} left out. Rate them on the Referees page.`);
-  const sheet = openSheet('Suggested assignments', 'Biggest games first, each with the best-rated free referee who suits it. Nothing is offered until you press the button.', `
+  const sheet = openSheet('Suggested assignments', 'Park by park, keeping referees on back-to-back games at the same park where they can. Nothing is offered until you press the button.', `
     ${notes.length ? `<div class="stack">${notes.map((n) => `<p class="caption">${esc(n)}</p>`).join('')}</div>` : ''}
     ${picks.length ? `<form id="pick-filters" class="stack" novalidate aria-label="Filter suggestions">
           <label class="sr-only" for="pk-query">Search referee, team or venue</label><input class="input" id="pk-query" name="query" type="search" placeholder="Search referee, team or venue" autocomplete="off">
@@ -326,7 +326,7 @@ async function openSuggest() {
   const draw = () => {
     const shown = shownIndexes();
     $('#pick-list', sheet).innerHTML = shown.length ? `<ul class="people">${shown.map((i) => { const p = picks[i]; return `<li class="person"><label class="check grow"><input type="checkbox" data-keep="${i}"${selected.has(i) ? ' checked' : ''} aria-label="Offer ${esc(p.role)} on ${esc(`${p.home} vs ${p.away}`)} to ${esc(p.name)}">
-        <span><strong>${esc(p.name)}</strong> <span class="caption">${esc(ratingText(p.rating))}${p.fit === 'stretch' ? ' · <strong class="fit fit-stretch">Stretch</strong>' : ''}${p.miles === null || p.miles === undefined ? '' : ` · ${milesText(p.miles)} from the park`}</span><br>${p.role} · ${esc(`${p.home} vs ${p.away}`)}<br>
+        <span><strong>${esc(p.name)}</strong> <span class="caption">${esc(ratingText(p.rating))}${p.fit === 'stretch' ? ' · <strong class="fit fit-stretch">Stretch</strong>' : ''}${p.miles === null || p.miles === undefined ? '' : ` · ${milesText(p.miles)} from the park`}${p.inARow > 1 ? ` · <strong>game ${p.inARow} in a row here</strong>` : ''}</span><br>${p.role} · ${esc(`${p.home} vs ${p.away}`)}<br>
         <span class="caption">${dayText(p.date)}, ${clock(p.start)} · ${esc([p.level, p.venue, p.field].filter(Boolean).join(' · '))}</span></span></label></li>`; }).join('')}</ul>`
       : '<p class="muted">No suggestions match these filters.</p>';
     const kept = shown.filter((i) => selected.has(i)).length;

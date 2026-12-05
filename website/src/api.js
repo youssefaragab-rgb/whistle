@@ -891,37 +891,92 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     makeOffer(id(params.id), whole(body.userId, 'Referee', { min: 1, max: 1e9 }), user));
 
   /* ---------- suggest assignments (assignor) ---------- */
-  // Fills the open slots of upcoming games on paper only, following the rating guide: the biggest games first (top leagues, then
-  // the oldest ages), each given the best-rated free referee whose rating suits it. Nothing is offered until the assignor says so.
-  // Referees with no rating are left out, and a "stretch" pick is only used when nobody fits. Among equally suitable referees the one living closer to the park wins.
+  // Fills the open slots of upcoming games on paper only, following the rating guide. It works park by park: for each park and day it
+  // goes through the games in time order and tries to keep the same referees at that park for back-to-back games (up to MAX_STACK
+  // in a row, games starting within BACK_TO_BACK_GAP minutes of the last one ending), so nobody is chasing games around town.
+  // Within that, a referee must suit the game (rating guide); then someone not already at a different park that day, then someone
+  // continuing a run or able to do the next games too, then the closer one and the better rating. Nothing is offered until the assignor says so.
+  // Referees with no rating are left out, and a "stretch" pick is only used when nobody fits.
+  const MAX_STACK = 4;
+  const BACK_TO_BACK_GAP = 60;
   route('POST', '/api/assign/suggest', 'assignor', async ({ user }) => {
-    const games = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date >= ?`).all(user.league_id, todayText())
-      .map((game) => ({ game, level: rules.parseLevel(game.level) }))
-      .sort((a, b) => rules.gamePriority(b.level) - rules.gamePriority(a.level) || a.game.date.localeCompare(b.game.date) || a.game.start_min - b.game.start_min || a.game.id - b.game.id);
+    const parkKey = (g) => `${g.date}|${g.venue.toLowerCase()}`;
+    const end = (g) => g.start_min + (g.length_min ?? rules.GAME_LENGTH);
+    const upcoming = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date >= ?`).all(user.league_id, todayText())
+      .map((game) => ({ game, level: rules.parseLevel(game.level) }));
+    // One group per park and day. Days go in date order; on a day the park with the biggest game goes first, so it gets first pick of referees.
+    const groups = new Map();
+    for (const item of upcoming) {
+      const key = parkKey(item.game);
+      if (!groups.has(key)) groups.set(key, { date: item.game.date, items: [], top: 0 });
+      const group = groups.get(key);
+      group.items.push(item);
+      group.top = Math.max(group.top, rules.gamePriority(item.level));
+    }
+    const ordered = [...groups.values()].sort((a, b) => a.date.localeCompare(b.date) || b.top - a.top || a.items[0].game.venue.localeCompare(b.items[0].game.venue));
+    for (const group of ordered) group.items.sort((a, b) => a.game.start_min - b.game.start_min || a.game.id - b.game.id);
+
     const referees = db.prepare(`SELECT u.id, u.name, m.rating, u.address, u.lat, u.lng, u.geo_address FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1 AND m.rating IS NOT NULL`).all(user.league_id)
       .map(({ address, lat, lng, geo_address: geoAddress, ...r }) => ({ ...r, spot: spotOf({ address, lat, lng, geo_address: geoAddress }) }));
     const unrated = db.prepare(`SELECT COUNT(*) AS n FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1 AND m.rating IS NULL`).get(user.league_id).n;
     const held = new Map(referees.map((r) => [r.id, heldGames(r.id)])); // grows as suggestions are made, so one person is not double-booked
+    // How many games in a row, at this park, the referee has just finished before `game` starts.
+    const runBefore = (mine, game) => {
+      let run = 0;
+      let cursor = game.start_min;
+      const here = mine.filter((g) => parkKey(g) === parkKey(game) && g.id !== game.id);
+      for (;;) {
+        const previous = here.filter((g) => end(g) <= cursor && cursor - end(g) <= BACK_TO_BACK_GAP).sort((a, b) => b.start_min - a.start_min)[0];
+        if (!previous) return run;
+        run += 1;
+        cursor = previous.start_min;
+      }
+    };
+    // How many of the next games at this park the referee could also work after `game`, one straight after another (capped).
+    const reachAfter = (r, game, groupItems, mine) => {
+      let count = 0;
+      let cursor = end(game);
+      for (const { game: next } of groupItems) {
+        if (next.id === game.id || next.start_min < cursor || next.start_min - cursor > BACK_TO_BACK_GAP) continue;
+        if (blockerFor(r.id, next, mine)) continue;
+        count += 1;
+        cursor = end(next);
+        if (count >= MAX_STACK - 1) break;
+      }
+      return count;
+    };
     const roleOrder = { CR: 0, AR1: 1, AR2: 2 };
     const picks = [];
     const unfilled = [];
-    for (const { game, level } of games) {
-      const slots = db.prepare(`SELECT * FROM slots WHERE game_id = ? AND status = 'open'`).all(game.id).sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
-      const onGame = new Set(db.prepare('SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL').all(game.id).map((r) => r.user_id));
-      const park = venueSpot(user.league_id, game.venue);
-      for (const slot of slots) {
-        const options = referees.filter((r) => !onGame.has(r.id))
-          .map((r) => ({ r, fit: rules.fitFor(r.rating, slot.role, level), mine: held.get(r.id), miles: milesBetween(park, r.spot) }))
-          .filter((o) => o.fit === 'fit' || o.fit === 'stretch')
-          .filter((o) => !blockerFor(o.r.id, game, o.mine))
-          .sort((a, b) => rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit] || rules.distanceBand(a.miles) - rules.distanceBand(b.miles) || a.r.rating - b.r.rating
-            || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.mine.filter((g) => g.date === game.date).length - b.mine.filter((g) => g.date === game.date).length || a.mine.length - b.mine.length || a.r.name.localeCompare(b.r.name));
-        const best = options[0];
-        if (!best) { unfilled.push({ slotId: slot.id, gameId: game.id, role: slot.role }); continue; }
-        picks.push({ slotId: slot.id, gameId: game.id, role: slot.role, userId: best.r.id, name: best.r.name, rating: best.r.rating, fit: best.fit, miles: best.miles,
-          home: game.home, away: game.away, date: game.date, start: game.start_min, level: game.level, venue: game.venue, field: game.field });
-        best.mine.push(game);
-        onGame.add(best.r.id);
+    for (const group of ordered) {
+      for (const { game, level } of group.items) {
+        const slots = db.prepare(`SELECT * FROM slots WHERE game_id = ? AND status = 'open'`).all(game.id).sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
+        const onGame = new Set(db.prepare('SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL').all(game.id).map((r) => r.user_id));
+        const park = venueSpot(user.league_id, game.venue);
+        for (const slot of slots) {
+          const options = referees.filter((r) => !onGame.has(r.id))
+            .map((r) => ({ r, fit: rules.fitFor(r.rating, slot.role, level), mine: held.get(r.id), miles: milesBetween(park, r.spot) }))
+            .filter((o) => o.fit === 'fit' || o.fit === 'stretch')
+            .filter((o) => !blockerFor(o.r.id, game, o.mine))
+            .map((o) => {
+              const run = runBefore(o.mine, game);
+              return { ...o, run, elsewhere: o.mine.some((g) => g.date === game.date && g.venue.toLowerCase() !== game.venue.toLowerCase()),
+                reach: reachAfter(o.r, game, group.items, o.mine) };
+            })
+            .sort((a, b) => rules.FIT_ORDER[a.fit] - rules.FIT_ORDER[b.fit]
+              || (a.run >= MAX_STACK) - (b.run >= MAX_STACK) // someone already at four in a row goes last
+              || a.elsewhere - b.elsewhere // keep people at one park for the day
+              || (b.run > 0) - (a.run > 0) // carry on a run
+              || b.reach - a.reach // otherwise start someone who can do the next games too
+              || rules.distanceBand(a.miles) - rules.distanceBand(b.miles) || a.r.rating - b.r.rating
+              || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.mine.filter((g) => g.date === game.date).length - b.mine.filter((g) => g.date === game.date).length || a.mine.length - b.mine.length || a.r.name.localeCompare(b.r.name));
+          const best = options[0];
+          if (!best) { unfilled.push({ slotId: slot.id, gameId: game.id, role: slot.role }); continue; }
+          picks.push({ slotId: slot.id, gameId: game.id, role: slot.role, userId: best.r.id, name: best.r.name, rating: best.r.rating, fit: best.fit, miles: best.miles,
+            inARow: best.run + 1, home: game.home, away: game.away, date: game.date, start: game.start_min, level: game.level, venue: game.venue, field: game.field });
+          best.mine.push(game);
+          onGame.add(best.r.id);
+        }
       }
     }
     return { picks, unfilled: unfilled.length, unrated };

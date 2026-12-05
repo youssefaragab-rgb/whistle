@@ -1574,6 +1574,32 @@ test('the arrive-early setting is only for the assignor of that league', async (
   await w.close();
 });
 
+test('suggestions go park by park and keep referees on back-to-back games at one park', async () => {
+  const w = await world();
+  const ids = [];
+  for (let i = 0; i < 4; i++) ids.push(await rated(w, `r${i}@example.com`, `Ref ${i}`, 100));
+  // Two parks, three games each in a row (9:00, 10:30, 12:00), same day. Six referees are on hand in all, so three can stay at each park.
+  for (let i = 4; i < 6; i++) ids.push(await rated(w, `r${i}@example.com`, `Ref ${i}`, 100));
+  for (const venue of ['North Park', 'South Park']) {
+    for (const start of [540, 630, 720]) {
+      const made = await w.boss.post('/api/games', { home: `${venue} A${start}`, away: `${venue} B${start}`, date: '2026-12-12', start, venue, field: '1', level: 'U15' });
+      assert.equal(made.status, 201);
+    }
+  }
+  const { picks } = (await w.boss.post('/api/assign/suggest')).data;
+  const mine = picks.filter((p) => ['North Park', 'South Park'].includes(p.venue));
+  assert.equal(mine.length, 18);
+  const parksByRef = new Map();
+  for (const p of mine) parksByRef.set(p.userId, new Set([...(parksByRef.get(p.userId) || []), p.venue]));
+  for (const [id, parks] of parksByRef) assert.equal(parks.size, 1, `referee ${id} is kept at one park`);
+  const perRef = new Map();
+  for (const p of mine) perRef.set(p.userId, (perRef.get(p.userId) || 0) + 1);
+  assert.ok([...perRef.values()].every((n) => n === 3), 'each referee works all three games at their park');
+  assert.ok(mine.some((p) => p.inARow === 3), 'the picks say which game in a row it is');
+  assert.deepEqual(mine.map((p) => p.venue).join(','), [...mine].sort((a, b) => a.venue.localeCompare(b.venue) || a.start - b.start).map((p) => p.venue).join(','), 'listed park by park');
+  await w.close();
+});
+
 test('venues and distances never cross leagues, and only the assignor manages them', async () => {
   const geo = fakeGeocoder();
   const w = await world({ geocoder: geo });
