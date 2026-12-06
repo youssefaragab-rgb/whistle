@@ -316,6 +316,14 @@ a.avatar:hover { background: var(--nav-active); color: var(--on-nav); }
 .jersey-bg { fill: var(--surface-200); }
 .jersey-main { fill: var(--brand); }
 .jersey-stripe { fill: var(--surface-200); }
+button.avatar { border: 0; background: transparent; cursor: pointer; font: inherit; }
+button.avatar:hover { background: var(--nav-active); }
+.avatar-menu { position: relative; }
+.menu-panel { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; min-width: 180px; display: flex; flex-direction: column; padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-200); color: var(--ink); box-shadow: var(--shadow-sheet); }
+.menu-panel[hidden] { display: none; }
+.menu-item { display: flex; align-items: center; min-height: 44px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm, var(--radius-md)); background: transparent; color: var(--ink); font: inherit; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
+.menu-item:hover, .menu-item:focus-visible { background: var(--surface-300); color: var(--ink); }
+.menu-item[aria-current="page"] { font-weight: 700; box-shadow: inset 3px 0 0 var(--teal-line); }
 .nav-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-md); color: var(--on-nav-muted); }
 .nav-icon[aria-disabled="true"] { opacity: .55; }
 .nav-icon svg.icon { width: 22px; height: 22px; }
