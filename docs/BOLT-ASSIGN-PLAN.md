@@ -23,5 +23,5 @@
 
 ## Decisions
 - **Role is picked per game** (decided by the owner). Tapping a game with an armed referee asks which role (Center, AR1 or AR2) from the roles still open on that game; roles the referee cannot take are greyed out with the reason.
-- **Stretch picks** (rating does not quite suit): proposed default is tappable with a visible "Stretch" warning, as in Suggest assignments. Not yet confirmed.
-- **Accepting:** proposed default is each game accepted separately, as offers work today. An all-or-nothing bundle can be added later. Not yet confirmed.
+- **Stretch referees** are shown too, but listed lower than good fits, and the assignor can filter them out (a "Hide stretch" toggle in the referee side list and in the role picker).
+- **Accepting:** each game is offered and accepted one by one, as offers work today (no all-or-nothing bundles).

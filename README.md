@@ -40,6 +40,8 @@ Sign in at http://localhost:3015/login with `assignor@demo.test` or `youssef@dem
 | `node website/cli.js transfer-assignor old@email new@email` | Move a league's assignorship (Whistle team only) |
 | `node website/cli.js test-email you@example.com` | Check that email sending works |
 | `node website/cli.js add-test-data [league#]` | Add made-up rated referees and two weekends of games for trying things out (backs up first) |
+| `node website/cli.js add-big-schedule [league#]` | Add about 140 open games across 14 made-up parks, for testing at scale (backs up first) |
+| `node website/cli.js unassign-all [league#]` | Put every referee slot back to open, with no emails (backs up first) |
 | `node website/cli.js remove-test-data [league#]` | Remove exactly the test data and nothing else (backs up first) |
 
 Assignorship is never changed from the website. A club that wants to move it to another account contacts us, and we confirm with them before running `transfer-assignor`.

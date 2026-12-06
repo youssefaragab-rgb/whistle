@@ -36,6 +36,13 @@ const HELP = `Whistle admin commands
   node website/cli.js remove-test-data [league number]
       Removes exactly what add-test-data added, and nothing else. Saves a backup first.
 
+  node website/cli.js add-big-schedule [league number]
+      Adds about 140 open games across 14 made-up parks over the next two weekends, for testing at scale.
+      Saves a backup first. Parks are named "Test ...", so remove-test-data takes them away again.
+
+  node website/cli.js unassign-all [league number]
+      Puts every referee slot in the league back to open, quietly (no emails). Saves a backup first.
+
   node website/cli.js demo
       Fills an EMPTY database with a demo league and sample accounts. For testing only.
 `;
@@ -121,6 +128,13 @@ try {
       const gone = testdata.removeTestData(db, leagueId);
       console.log(`Removed ${gone.referees} test referees and ${gone.games} test games from league ${leagueId}.`);
     }
+  } else if (command === 'add-big-schedule' || command === 'unassign-all') {
+    const leagueId = Number(args[0] || 1);
+    if (config.production) throw new Error('This is for testing only and will not run in production.');
+    if (!db.prepare('SELECT 1 FROM leagues WHERE id = ?').get(leagueId)) throw new Error('There is no league with that number. Run "list" to see them.');
+    console.log(`Backup saved first: ${backup(db, config.dataDir)}`);
+    if (command === 'unassign-all') console.log(`Put ${testdata.unassignAll(db, leagueId)} slots back to open in league ${leagueId}.`);
+    else { const made = testdata.addBigSchedule(db, leagueId); console.log(`Added ${made.games} open games across ${made.parks} parks to league ${leagueId}.`); }
   } else if (command === 'demo') {
     demo();
   } else {

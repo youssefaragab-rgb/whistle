@@ -144,4 +144,65 @@ function removeTestData(db, leagueId) {
   });
 }
 
-module.exports = { addTestData, removeTestData, hasTestData, TEST_DOMAIN, TEST_PASSWORD };
+/* ---------- a big schedule, for trying Whistle at scale ---------- */
+// Fourteen made-up parks (all named "Test ...", so remove-test-data takes them away again), each with one to three fields.
+const BIG_PARKS = [
+  ['Test Riverbend Park', 'Sacramento', 38.60, -121.52], ['Test Oak Grove Fields', 'Sacramento', 38.55, -121.45], ['Test Sunset Meadows', 'Roseville', 38.77, -121.33],
+  ['Test Granite Ridge Complex', 'Folsom', 38.66, -121.22], ['Test Willow Creek Park', 'Elk Grove', 38.40, -121.41], ['Test Heritage Fields', 'Elk Grove', 38.36, -121.35],
+  ['Test Davis Commons', 'Davis', 38.55, -121.73], ['Test Lakeside Sports Park', 'Rancho Cordova', 38.58, -121.30], ['Test Cottonwood Park', 'Woodland', 38.68, -121.77],
+  ['Test Pioneer Field', 'Lincoln', 38.89, -121.29], ['Test Bayview Soccer Center', 'West Sacramento', 38.58, -121.55], ['Test Eagle Point Park', 'Citrus Heights', 38.71, -121.28],
+  ['Test Valley Oaks Fields', 'Galt', 38.25, -121.30], ['Test Maple Hollow Park', 'Orangevale', 38.68, -121.23],
+];
+const BIG_LEVELS = ['U8 Coed', 'U9 Boys', 'U10 Girls', 'U10 Boys', 'U11 Girls', 'U12 Boys', 'U12 Girls', 'U13 Boys', 'U13 MLS Next', 'U14 Girls', 'U14 Boys', 'U15 Boys',
+  'U15 Girls', 'U16 Boys', 'U16 Girls', 'U17 ECNL', 'U17 Boys', 'U18 Girls', 'U19 N1', 'U19 Girls', 'U19 ECNL-RL'];
+const BIG_CLUBS = [...CLUBS, 'Foothill FC', 'Delta Storm', 'Capitol City SC', 'Golden State Rush', 'Sierra Strikers', 'Bridge City United', 'Valley Thunder', 'Redwood Rovers',
+  'Sutter Sharks', 'American River FC', 'Tahoe Peaks', 'Napa Road SC'];
+
+// Adds about 140 open games over the next two weekends, spread across the parks above. Only games and parks: no referees are added or assigned.
+function addBigSchedule(db, leagueId, { today = new Date() } = {}) {
+  const league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(leagueId);
+  if (!league) throw new Error('There is no league with that number. Run "list" to see them.');
+  if (db.prepare(`SELECT 1 FROM venues WHERE league_id = ? AND name = ?`).get(leagueId, BIG_PARKS[0][0])) throw new Error('The big schedule is already added. Run remove-test-data first for a fresh one.');
+  const dates = Object.values(weekendDates(today));
+  const presets = Object.fromEntries(db.prepare(`SELECT id, name FROM presets WHERE league_id = ? AND name LIKE 'Test %'`).all(leagueId).map((p) => [p.name, p.id]));
+  const presetFor = (level) => {
+    const { age, top } = rules.parseLevel(level);
+    return (top || age >= 17 ? presets['Test High Level'] : age <= 12 ? presets['Test Base'] : null) ?? null;
+  };
+  return transaction(db, () => {
+    BIG_PARKS.forEach(([name, city, lat, lng], i) => db.prepare('INSERT INTO venues (league_id, name, address, lat, lng, geo_address) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(leagueId, name, `${10 + i} Test Park Way, ${city}, CA`, lat, lng, `${10 + i} Test Park Way, ${city}, CA`));
+    let n = 0;
+    dates.forEach((date, d) => BIG_PARKS.forEach(([venue], p) => {
+      if ((p + d) % 2) return; // each park hosts games on every other day, so each day has seven busy parks
+      const fields = 1 + (p % 3);
+      for (let f = 1; f <= fields; f++) {
+        const games = 2 + ((p + f + d) % 2);
+        for (let k = 0; k < games; k++) {
+          const level = BIG_LEVELS[(n * 5 + p) % BIG_LEVELS.length];
+          const home = BIG_CLUBS[(n * 3) % BIG_CLUBS.length];
+          const away = BIG_CLUBS[(n * 3 + 5 + (n % 4)) % BIG_CLUBS.length];
+          const id = Number(db.prepare('INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, preset_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(leagueId, date, 480 + 90 * k, home, away, level, venue, `Field ${f}`, presetFor(level)).lastInsertRowid);
+          for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(id, role);
+          n += 1;
+        }
+      }
+    }));
+    return { games: n, parks: BIG_PARKS.length };
+  });
+}
+
+// Puts every slot of every game in the league back to open, quietly (no emails). Used to start a test over.
+function unassignAll(db, leagueId) {
+  return transaction(db, () => {
+    const slots = db.prepare(`SELECT s.id FROM slots s JOIN games g ON g.id = s.game_id WHERE g.league_id = ? AND s.status <> 'open'`).all(leagueId);
+    for (const { id } of slots) {
+      db.prepare(`UPDATE slots SET user_id = NULL, status = 'open', fee = NULL, undo_user_id = NULL, undo_status = NULL, undo_fee = NULL, undo_by = NULL, undo_until = NULL WHERE id = ?`).run(id);
+      db.prepare('DELETE FROM offer_links WHERE slot_id = ?').run(id);
+    }
+    return slots.length;
+  });
+}
+
+module.exports = { addTestData, removeTestData, hasTestData, addBigSchedule, unassignAll, TEST_DOMAIN, TEST_PASSWORD };

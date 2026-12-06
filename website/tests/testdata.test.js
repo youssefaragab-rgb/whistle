@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { open } = require('../src/db');
 const admin = require('../src/admin');
 const rules = require('../src/rules');
-const { addTestData, removeTestData, hasTestData, TEST_DOMAIN } = require('../src/testdata');
+const { addTestData, removeTestData, hasTestData, addBigSchedule, unassignAll, TEST_DOMAIN } = require('../src/testdata');
 
 const TODAY = new Date(2026, 11, 2); // Wednesday 2 December 2026
 const count = (db, sql, ...args) => db.prepare(sql).get(...args).n;
@@ -105,4 +105,25 @@ test('removing takes out exactly the test data and leaves real people and games 
   addTestData(db, leagueId, { today: TODAY }); // and it can be added again afterwards
   assert.equal(count(db, 'SELECT COUNT(*) n FROM users'), 21);
   db.close();
+});
+
+test('the big schedule adds 100+ open games over many parks, and remove-test-data takes it away; unassign-all clears slots', () => {
+  const { db, leagueId, gameId } = setup();
+  addTestData(db, leagueId, { today: TODAY });
+  const made = addBigSchedule(db, leagueId, { today: TODAY });
+  assert.ok(made.games >= 100, `at least 100 games, got ${made.games}`);
+  assert.equal(made.parks, 14);
+  const parks = db.prepare(`SELECT DISTINCT venue FROM games WHERE venue LIKE 'Test %'`).all();
+  assert.ok(parks.length >= 14, 'many different parks');
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM venues WHERE league_id = ? AND lat IS NOT NULL AND name LIKE 'Test %'`, leagueId), 3 + 14, 'every test park is on the map');
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE g.venue NOT IN ('Test Fields North', 'Test Fields South', 'Test Park East') AND g.venue LIKE 'Test %' AND s.status <> 'open'`), 0, 'all new games are open');
+  assert.throws(() => addBigSchedule(db, leagueId, { today: TODAY }), /already added/);
+
+  assert.ok(unassignAll(db, leagueId) > 0);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM slots WHERE status <> 'open' OR user_id IS NOT NULL`), 0, 'every slot is open');
+
+  removeTestData(db, leagueId);
+  assert.equal(count(db, 'SELECT COUNT(*) AS n FROM games WHERE league_id = ?', leagueId), 1, 'only the real game is left');
+  assert.equal(count(db, 'SELECT COUNT(*) AS n FROM venues WHERE league_id = ?', leagueId), 0);
+  void gameId;
 });
