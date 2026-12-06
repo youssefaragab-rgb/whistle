@@ -1562,6 +1562,18 @@ test('a referee who cannot drive to the park by the arrival time is shown as una
   await w.close();
 });
 
+test('a game can carry the league it is played in, and it is optional', async () => {
+  const w = await world();
+  assert.equal((await w.boss.get('/api/games')).data.games[0].division, '', 'blank until the assignor fills it in');
+  const g = w.game;
+  const body = { home: g.home, away: g.away, date: g.date, start: g.start, level: g.level, venue: g.venue, field: g.field };
+  const saved = await w.boss.put(`/api/games/${g.id}`, { ...body, division: 'Sac Valley Premier' });
+  assert.equal(saved.data.game.division, 'Sac Valley Premier');
+  assert.equal((await w.boss.post('/api/games', { ...body, division: 'Delta League' })).data.game.division, 'Delta League');
+  assert.equal((await w.boss.put(`/api/games/${g.id}`, { ...body, division: 'x'.repeat(41) })).status, 400);
+  await w.close();
+});
+
 test('the arrive-early setting is only for the assignor of that league', async () => {
   const w = await world();
   const alex = await w.login('alex@example.com');

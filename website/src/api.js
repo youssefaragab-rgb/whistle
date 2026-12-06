@@ -154,7 +154,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       view.push({
         id: game.id, date: game.date, start: game.start_min, home: game.home, away: game.away, level: game.level,
         venue: game.venue, venueAddress: venueAddress.get(game.venue.toLowerCase()) || '', field: game.field, miles: game.miles, length: game.length_min,
-        arriveEarly: game.arrive_early_min, earlyMin: game.early_min,
+        arriveEarly: game.arrive_early_min, earlyMin: game.early_min, division: game.division,
         preset: game.preset_id ? { id: game.preset_id, name: game.preset_name } : null,
         slots: mine.filter((s) => !onlyUserId || s.user_id === onlyUserId).map((s) => {
           const conflict = s.user_id && s.status !== 'open'
@@ -712,7 +712,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const early = body.arriveEarly === undefined || body.arriveEarly === null || body.arriveEarly === '' ? null : body.arriveEarly;
     if (early !== null && rules.checkEarly(early)) throw new HttpError(400, rules.checkEarly(early));
     return {
-      date: body.date, presetId, arriveEarly: early,
+      date: body.date, presetId, arriveEarly: early, division: text(body.division, 'League', { max: 40, optional: true }),
       home: text(body.home, 'Home team', { max: 60 }), away: text(body.away, 'Away team', { max: 60 }),
       level: text(body.level, 'Age group and level', { max: 40, optional: true }), venue: text(body.venue, 'Venue', { max: 60 }),
       field: text(body.field, 'Field', { max: 20, optional: true }), start: whole(body.start, 'Start time', { min: 0, max: 1439 }),
@@ -728,8 +728,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('POST', '/api/games', 'assignor', async ({ body, user }) => {
     const game = gameFields(body, user.league_id);
     const gameId = transaction(db, () => {
-      const result = db.prepare(`INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles, preset_id, arrive_early_min) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(user.league_id, game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly);
+      const result = db.prepare(`INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles, preset_id, arrive_early_min, division) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(user.league_id, game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly, game.division);
       const gameRow = Number(result.lastInsertRowid);
       for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(gameRow, role);
       return gameRow;
@@ -743,8 +743,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('PUT', '/api/games/:id', 'assignor', async ({ params, body, user }) => {
     const existing = gameInLeague(params.id, user.league_id);
     const game = gameFields(body, user.league_id);
-    db.prepare('UPDATE games SET date = ?, start_min = ?, home = ?, away = ?, level = ?, venue = ?, field = ?, miles = ?, preset_id = ?, arrive_early_min = ? WHERE id = ?')
-      .run(game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly, existing.id);
+    db.prepare('UPDATE games SET date = ?, start_min = ?, home = ?, away = ?, level = ?, venue = ?, field = ?, miles = ?, preset_id = ?, arrive_early_min = ?, division = ? WHERE id = ?')
+      .run(game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly, game.division, existing.id);
     // Referees on the game are told when the teams, date, time or place changed. Changing only the level or miles is not worth an email.
     const after = { ...existing, date: game.date, start_min: game.start, home: game.home, away: game.away, venue: game.venue, field: game.field };
     if (['date', 'start_min', 'home', 'away', 'venue', 'field'].some((key) => existing[key] !== after[key])) {

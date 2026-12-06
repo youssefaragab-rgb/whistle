@@ -179,6 +179,8 @@ const MIGRATIONS = [
   // 12: referees are expected to arrive some minutes before kickoff. The league sets the usual number; one game can set its own.
   `ALTER TABLE leagues ADD COLUMN arrive_early_min INTEGER NOT NULL DEFAULT 30;
    ALTER TABLE games ADD COLUMN arrive_early_min INTEGER;`,
+  // 13: the league or division a game is played in (for example "Sac Valley Premier"). Optional, free text, set by the assignor.
+  `ALTER TABLE games ADD COLUMN division TEXT NOT NULL DEFAULT '';`,
 ];
 
 function open(file) {

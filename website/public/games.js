@@ -54,10 +54,14 @@ const gridSlot = (s, game) => {
   return `<li class="gslot gslot-${s.ref ? status : 'open'}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${inner}</li>`;
 };
 // The level text split into the age (U15) and the rest (Boys, ECNL...), shown beside the referee squares.
+// Age and gender in one tag (U12M, U12F, U12C for coed). The level is the league the game is played in: the "League" typed on the game,
+// or, until that is filled in, whatever else the level text says (for example ECNL).
 const levelParts = (game) => {
-  const age = String(game.level || '').match(/\bU[- ]?(\d{1,2})\b/i);
-  const rest = String(game.level || '').replace(/\bU[- ]?\d{1,2}\b/i, '').trim();
-  return { age: age ? `U${age[1]}` : '—', level: rest || 'Standard' };
+  const text = String(game.level || '');
+  const age = text.match(/\bU[- ]?(\d{1,2})\b/i);
+  const gender = { Boys: 'M', Girls: 'F', Coed: 'C' }[Filters.gameTraits(game).gender] || '';
+  const rest = text.replace(/\bU[- ]?\d{1,2}\b/i, '').replace(/\b(girls?|boys?|women'?s?|men'?s?|co-?ed|mixed)\b/ig, '').replace(/\s+/g, ' ').trim();
+  return { age: age ? `U${age[1]}${gender}` : '—', level: game.division || rest || '—' };
 };
 const gridGame = (game, base) => {
   const { age, level } = levelParts(game);
@@ -68,7 +72,7 @@ const gridGame = (game, base) => {
       <button type="button" class="btn btn-ghost btn-icon" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}</button></div>
     <div class="gcard-body">
       <ul class="gslots" aria-label="Referees">${game.slots.map((s) => gridSlot(s, game)).join('')}</ul>
-      <dl class="ginfo"><div><dt>Age</dt><dd>${esc(age)}</dd></div><div><dt>Level</dt><dd>${esc(level)}</dd></div><div><dt>Park</dt><dd>${esc(game.venue)}</dd></div></dl>
+      <dl class="ginfo"><div><dt>Age</dt><dd>${esc(age)}</dd></div><div><dt>Level</dt><dd>${esc(level)}</dd></div></dl>
     </div></article>`;
 };
 function gridHtml(shown) {
@@ -207,6 +211,8 @@ function openGameForm(game = null) {
       <div class="two">${field('date', 'Date', 'date', 'required', v.date)}${field('time', 'Start time', 'time', 'required', v.start === null ? '' : hhmm(v.start))}</div>
       ${field('level', 'Age group and level', 'text', 'maxlength="40" placeholder="U15 Boys, or U17 ECNL" aria-describedby="level-help"', v.level)}
       <p class="caption" id="level-help">Start with the age, like U15. Add ECNL, MLS Next, N1 or Elite for a top league. This is how referees are matched to the game.</p>
+      ${field('division', 'League (optional)', 'text', 'maxlength="40" placeholder="The league or division this game is in" aria-describedby="division-help"', v.division)}
+      <p class="caption" id="division-help">Shown as the game's level on the grid.</p>
       ${pills({ name: 'presetId', legend: 'Preset', options: [['', 'Default'], ...view.presets.map((p) => [p.id, p.name])], value: v.preset ? v.preset.id : '' })}
       <p class="caption">${view.presets.length ? 'A preset sets the game length and what referees are paid. Default uses the numbers on your Settings page.' : 'No presets yet. Add them on the <a href="/settings">Settings page</a> to give different games their own length and pay.'}</p>
       <div class="two">${field('venue', 'Venue', 'text', 'required maxlength="60"', v.venue)}${field('field', 'Field', 'text', 'maxlength="20" placeholder="Field 1"', v.field)}</div>
@@ -232,7 +238,7 @@ function openGameForm(game = null) {
     const value = Object.fromEntries(new FormData(event.target));
     const [h, m] = value.time.split(':').map(Number);
     const payload = { home: value.home, away: value.away, date: value.date, start: h * 60 + m, level: value.level, venue: value.venue, field: value.field,
-      arriveEarly: value.arriveEarly === '' ? null : Number(value.arriveEarly), miles: value.miles === '' ? null : Number(value.miles), presetId: value.presetId === '' || value.presetId === undefined ? null : Number(value.presetId) };
+      division: value.division, arriveEarly: value.arriveEarly === '' ? null : Number(value.arriveEarly), miles: value.miles === '' ? null : Number(value.miles), presetId: value.presetId === '' || value.presetId === undefined ? null : Number(value.presetId) };
     await busy($('[type=submit]', sheet), async () => {
       try {
         if (game) {
