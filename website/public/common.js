@@ -204,7 +204,8 @@ document.addEventListener('click', (event) => {
   if (trigger) openMapChoice(trigger.dataset.map);
 });
 // Distances are straight-line miles from the referee's home to the park, found from the saved addresses.
-const milesText = (m) => (m === null || m === undefined ? '' : m < 10 ? `${m.toFixed(1)} mi` : `${Math.round(m)} mi`);
+// Whole miles, standard rounding: 9.6 shows as 10, 9.4 as 9. (The drive-time estimate still uses the exact distance.)
+const milesText = (m) => (m === null || m === undefined ? '' : `${Math.round(m)} mi`);
 const SPOT_HELP = { none: 'No address has been added yet.', unlocated: 'This address could not be found on the map. Check the street, city and state, then save it again.' };
 // Draws one referee's closest parks into `holder`, nearest first.
 async function loadClosestParks(refId, holder, { limit = 6 } = {}) {
