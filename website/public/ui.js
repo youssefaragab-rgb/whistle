@@ -2,16 +2,24 @@
 let ME = null; // the signed-in person
 let SUMMARY = {}; // numbers shown on sidebar badges
 
+// Files now live under Reports (the only thing there so far). Messages is the icon at the top right, not a menu item.
 const NAV = {
   assignor: [
-    { items: [['Dashboard', 'home'], ['Games', 'cal', '/', 'openSlots']] },
-    { label: 'People', items: [['Referees', 'users', '/referees'], ['Clubs & Leagues', 'trophy'], ['Messages', 'chat']] },
-    { label: 'Money', items: [['Pay', 'dollar'], ['Reports', 'chart']] },
-    { items: [['Files', 'file', '/files'], ['Settings', 'gear', '/settings']] },
+    { items: [['Dashboard', 'home'], ['Games', 'cal', '/', 'openSlots'], ['Referees', 'users', '/referees'], ['Clubs & Leagues', 'trophy'], ['Pay', 'dollar'], ['Reports', 'chart', '/files'], ['Settings', 'gear', '/settings']] },
   ],
-  referee: [{ items: [['Home', 'home', '/home', 'offers'], ['Availability', 'cal', '/availability'], ['Pay', 'dollar', '/pay'], ['Profile', 'users', '/profile'], ['Inbox', 'chat']] }],
+  referee: [{ items: [['Home', 'home', '/home', 'offers'], ['Availability', 'cal', '/availability'], ['Pay', 'dollar', '/pay'], ['Profile', 'users', '/profile']] }],
 };
 const BADGE_LABEL = { openSlots: 'open slots', offers: 'offers to answer' };
+
+// The signed-in person: their picture with their first name under it. Pictures cannot be uploaded yet, so everyone gets the striped jersey.
+const JERSEY = `<svg class="avatar-img" viewBox="0 0 40 40" aria-hidden="true"><defs><clipPath id="jersey-clip"><path d="M13 7l4-1.500c1 2 5 2 6 0L27 7l7 5-3.500 6L28 16.500V33H12V16.500L9.500 18 6 12z"/></clipPath></defs>
+  <circle cx="20" cy="20" r="20" class="jersey-bg"/><g clip-path="url(#jersey-clip)"><rect x="4" y="4" width="32" height="32" class="jersey-main"/>
+  <rect x="12" y="4" width="3.500" height="32" class="jersey-stripe"/><rect x="19" y="4" width="3.500" height="32" class="jersey-stripe"/><rect x="26" y="4" width="3.500" height="32" class="jersey-stripe"/></g></svg>`;
+function avatar() {
+  const first = esc(String(ME.name).trim().split(/\s+/)[0]);
+  const inner = `${JERSEY}<span class="avatar-name">${first}</span>`;
+  return ME.role === 'referee' ? `<a class="avatar" href="/profile" aria-label="${esc(ME.name)}, your profile">${inner}</a>` : `<span class="avatar" role="img" aria-label="${esc(ME.name)}">${inner}</span>`;
+}
 
 function renderNav() {
   const sidebar = $('.sidebar');
@@ -34,8 +42,9 @@ function renderNav() {
     </div>
     <nav class="nav-body" id="nav-body" aria-label="Main">${groups}</nav>
     <div class="nav-foot">
-      <div class="who"><strong>${esc(ME.name)}</strong><span>${ME.role === 'assignor' ? 'Assignor' : 'Referee'} · ${esc(ME.league)}</span></div>
       <button type="button" class="nav-switch" id="logout">Log out</button>
+      ${avatar()}
+      <span class="nav-icon" aria-disabled="true" role="img" title="Messages: coming soon" aria-label="Messages (coming soon)">${icon('chat')}</span>
     </div>`;
   $('.menu-button', sidebar).addEventListener('click', (event) => {
     event.currentTarget.setAttribute('aria-expanded', sidebar.classList.toggle('open'));
