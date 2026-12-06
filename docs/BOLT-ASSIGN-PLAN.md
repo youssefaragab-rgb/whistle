@@ -1,4 +1,8 @@
-# Bolt assign: plan (not built yet)
+# Bolt assign (built)
+
+Built in the Games grid view: a referee panel on the right, pick a referee, then press Offer on the role you want on any game that day. The server (`GET /api/referees/:id/bolt` and `GET /api/bolt/referees`) decides which slots they can take; offers use the normal offer rule and are accepted one by one. Not built: a one-tap "whole column" offer, and the live "hide stretch" in the Assign sheet.
+
+## Original plan
 
 **Idea (from how Notch describes it):** next to each referee, a lightning-bolt button. In the grid view, press the bolt on a referee and then tap the slots they should take, and they are put on all of them in one step, instead of opening Assign for every slot.
 

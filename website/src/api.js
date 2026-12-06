@@ -863,6 +863,51 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     return { slot: { id: slot.id, role: slot.role, fee: feesOf(game)[slot.role] }, game: { level: game.level, age: level.age, top: level.top }, candidates };
   });
 
+  /* ---------- Bolt assigning (assignor) ---------- */
+  // Bolt: pick one referee, then offer them the open slots they can take on a day's games, one tap each. The server decides which slots
+  // they may take (the same rules as any offer), so the page only draws what it is told.
+  const dayOf = (query) => {
+    const date = query.get('date');
+    if (!rules.isDate(date)) throw new HttpError(400, 'Choose a day.');
+    return date;
+  };
+
+  // The league's active referees with how each one's day looks: their availability and how many games they already hold that day.
+  route('GET', '/api/bolt/referees', 'assignor', async ({ query, user }) => {
+    const date = dayOf(query);
+    const people = db.prepare(`SELECT ${REF_COLS} FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1 ORDER BY u.name`).all(user.league_id);
+    return { date, referees: people.map((p) => {
+      const free = availabilityFor(p.id, date, user.league_id);
+      return { id: p.id, name: p.name, rating: p.rating, level: p.level,
+        day: !free || free.status === 'all' ? { status: 'free' } : free.status === 'out' ? { status: 'out' } : { status: 'partial', from: free.from_min, to: free.to_min },
+        gamesThatDay: heldGames(p.id).filter((g) => g.date === date).length };
+    }) };
+  });
+
+  // Every open slot on that day's games, and whether this referee can take it: { slotId, gameId, role, fit, reason, miles, travel }.
+  // fit is how well their rating suits the role ('fit', 'stretch', 'no' or 'unrated'); reason is why they cannot take it, or ''.
+  route('GET', '/api/referees/:id/bolt', 'assignor', async ({ params, query, user }) => {
+    const date = dayOf(query);
+    const person = refereeInLeague(params.id, user.league_id);
+    if (!person.active) throw new HttpError(409, `${person.name} is inactive.`);
+    const held = heldGames(person.id);
+    const home = spotOf(person);
+    const games = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date = ? ORDER BY g.start_min, g.id`).all(user.league_id, date);
+    const slots = [];
+    for (const game of games) {
+      const rows = db.prepare('SELECT s.id, s.role, s.status, s.user_id FROM slots s WHERE s.game_id = ? ORDER BY ' + ROLE_ORDER).all(game.id);
+      const alreadyHere = rows.some((r) => r.user_id === person.id);
+      const level = rules.parseLevel(game.level);
+      const miles = milesBetween(venueSpot(user.league_id, game.venue), home);
+      const clash = alreadyHere ? 'Already on this game' : blockerFor(person.id, game, held);
+      for (const row of rows.filter((r) => r.status === 'open')) {
+        slots.push({ slotId: row.id, gameId: game.id, role: row.role, fit: person.rating ? rules.fitFor(person.rating, row.role, level) : 'unrated',
+          reason: clash, miles, travel: rules.travelMinutes(miles) });
+      }
+    }
+    return { referee: { id: person.id, name: person.name, rating: person.rating }, date, slots };
+  });
+
   // Offers a slot to a referee (used by the Assign list and by Suggest assignments). Throws a clear error if the rules say no.
   function makeOffer(slotId, refereeId, actor) {
     const slot = slotForLeague(slotId, actor.league_id);

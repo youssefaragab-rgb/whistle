@@ -147,6 +147,29 @@ button.stat:hover { box-shadow: var(--shadow-sheet); }
 .ginfo dd { margin: 0; font-weight: 700; line-height: 15px; overflow-wrap: anywhere; font-size: 12px; }
 .ginfo .caption { display: block; font-weight: 400; font-size: 11px; line-height: 14px; }
 
+/* ---------- Bolt assign ---------- */
+.games-layout { display: flex; align-items: flex-start; gap: var(--space-4); }
+.games-layout > #games { flex: 1; min-width: 0; }
+.bolt-panel { flex: none; width: 300px; position: sticky; top: var(--space-3); max-height: calc(100vh - 32px); overflow: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-200); }
+.bolt-panel[hidden] { display: none; }
+.bolt-panel h2 { display: flex; align-items: center; gap: var(--space-2); font-size: 20px; }
+.bolt-panel h2 svg, .bolt-banner > svg { width: 20px; height: 20px; }
+.bolt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.bolt-ref { width: 100%; display: flex; align-items: center; gap: var(--space-2); min-height: 56px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-200); text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.bolt-ref:hover { background: var(--surface-100); }
+.bolt-ref[aria-pressed="true"] { border-color: var(--brand); box-shadow: inset 0 0 0 2px var(--brand); background: var(--surface-100); }
+.bolt-ref .caption { display: block; }
+.bolt-mark { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: var(--radius-pill); background: var(--brand); color: var(--on-brand); }
+.bolt-mark svg { width: 16px; height: 16px; }
+.bolt-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--brand); border-left-width: 6px; border-radius: var(--radius-md); background: var(--surface-200); }
+.bolt-banner .grow { display: flex; flex-direction: column; }
+.gslot-why { margin-left: auto; font-size: 11px; font-weight: 700; color: var(--ink-muted); }
+.gslot-tag { margin-left: auto; font-size: 11px; font-weight: 700; color: var(--ink-muted); }
+.gslot-meta { font-size: 11px; font-weight: 700; color: var(--ink-muted); }
+.gslot-meta { margin-left: auto; }
+.gslot-tag + .gslot-meta, .gslot-tag + .btn, .gslot-meta + .btn { margin-left: 6px; }
+.gslot .btn-assign svg { width: 13px; height: 13px; margin-right: 4px; }
+
 /* ---------- Home ---------- */
 .home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); align-items: stretch; }
 /* The two columns are the same width, and an empty box stretches to the height of its neighbour so the page looks even. */

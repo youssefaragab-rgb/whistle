@@ -1574,6 +1574,44 @@ test('a game can carry the league it is played in, and it is optional', async ()
   await w.close();
 });
 
+test('Bolt: a referee\'s open slots for a day say what they can take, and only this league\'s assignor can ask', async () => {
+  const w = await world();
+  const ace = await rated(w, 'ace@example.com', 'Ace Top', 100);
+  const rookie = await rated(w, 'rookie@example.com', 'Rookie Low', 400);
+  const bolt = (id, date = '2026-12-05') => w.boss.get(`/api/referees/${id}/bolt?date=${date}`);
+
+  const open = (await bolt(ace)).data;
+  assert.equal(open.slots.length, 3, 'three open slots on the day\'s one game');
+  assert.deepEqual(open.slots.map((s) => [s.role, s.fit, s.reason]), [['CR', 'fit', ''], ['AR1', 'fit', ''], ['AR2', 'fit', '']]);
+  const low = (await bolt(rookie)).data.slots;
+  assert.ok(low.every((s) => s.fit === 'no'), 'a 400 does not suit a U19 game');
+  assert.equal((await bolt(ace, '2026-12-06')).data.slots.length, 0, 'no games that day');
+
+  // Taking one role leaves the other roles on that game closed to the same person.
+  assert.equal((await w.boss.post(`/api/slots/${open.slots[0].slotId}/offer`, { userId: ace })).status, 200);
+  const after = (await bolt(ace)).data.slots;
+  assert.deepEqual(after.map((s) => s.reason), ['Already on this game', 'Already on this game']);
+
+  // Not available, and the day list says so.
+  const alex = await w.login('alex@example.com');
+  await alex.put('/api/availability/2026-12-05', { status: 'out' });
+  assert.equal((await bolt(w.people.alex)).data.slots[0].reason, 'Marked not available');
+  const day = (await w.boss.get('/api/bolt/referees?date=2026-12-05')).data.referees;
+  assert.deepEqual(day.find((r) => r.id === w.people.alex).day, { status: 'out' });
+  assert.equal(day.find((r) => r.id === ace).gamesThatDay, 1);
+
+  // Bad input, other roles, other leagues.
+  assert.equal((await w.boss.get(`/api/referees/${ace}/bolt?date=nope`)).status, 400);
+  assert.equal((await alex.get(`/api/referees/${ace}/bolt?date=2026-12-05`)).status, 403);
+  assert.equal((await alex.get('/api/bolt/referees?date=2026-12-05')).status, 403);
+  const other = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: other, email: 'boss2@example.com', name: 'Boss Two', role: 'assignor', password: PASSWORD });
+  const boss2 = await w.login('boss2@example.com');
+  assert.equal((await boss2.get(`/api/referees/${ace}/bolt?date=2026-12-05`)).status, 404, 'cannot reach another league\'s referee');
+  assert.deepEqual((await boss2.get('/api/bolt/referees?date=2026-12-05')).data.referees, [], 'sees none of our referees');
+  await w.close();
+});
+
 test('the arrive-early setting is only for the assignor of that league', async () => {
   const w = await world();
   const alex = await w.login('alex@example.com');

@@ -1,7 +1,7 @@
 // Assignor: Games page.
 const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['confirmed', 'Confirmed'], ['conflict', 'Conflict']];
 const asked = new URLSearchParams(location.search).get('show');
-const view = { mode: 'list', gridDay: '', games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: Filters.newGameFilters(), panelOpen: false };
+const view = { mode: 'list', gridDay: '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', hideStretch: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: Filters.newGameFilters(), panelOpen: false };
 view.f.status = FILTERS.some(([key]) => key === asked) ? asked : 'all';
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
@@ -48,11 +48,24 @@ const GRID_TO = 22;
 const gridSlot = (s, game) => {
   const key = `slot-${s.id}`;
   const status = shownStatus(s);
-  const inner = s.ref
+  const bolt = view.bolt && s.status === 'open' ? boltSlot(s, game) : null;
+  const inner = bolt ? bolt : s.ref
     ? `<span class="gslot-who"><button type="button" class="name-link slot-name" data-ref="${s.ref.id}" data-slot="${s.id}" data-key="ref-${s.id}" title="${esc(s.conflict ? `${s.ref.name}: ${s.conflict}` : s.ref.name)}" aria-label="${esc(s.ref.name)}, ${s.role}${s.conflict ? `, conflict: ${esc(s.conflict)}` : ''}. See details or unassign">${esc(s.ref.name)}</button>${chip(status)}</span>`
     : `<button type="button" class="btn btn-primary btn-assign" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role} on ${esc(teams(game))}">Assign</button>`;
   return `<li class="gslot gslot-${s.ref ? status : 'open'}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${inner}</li>`;
 };
+// An open slot while a referee is armed (Bolt): an Offer button if they can take it, otherwise a short reason. Stretch picks are lighter.
+function boltSlot(s, game) {
+  const info = view.bolt.slots.get(s.id);
+  const name = view.bolt.ref.name;
+  const reason = !info ? 'Not on this day' : info.reason || (info.fit === 'no' ? 'Rating does not suit this role' : '');
+  if (reason) return `<span class="gslot-why" title="${esc(`${name}: ${reason}`)}">${info && info.fit === 'no' && !info.reason ? 'Not suited' : 'Unavailable'}<span class="sr-only">: ${esc(reason)}</span></span>`;
+  const stretch = info.fit === 'stretch' || info.fit === 'unrated';
+  const tag = info.fit === 'stretch' ? 'Stretch' : info.fit === 'unrated' ? 'Not rated' : '';
+  if (stretch && view.hideStretch) return `<span class="gslot-why" title="${esc(`${name}: ${tag.toLowerCase()} pick, hidden by the filter`)}">${tag}</span>`;
+  const away = info.miles === null || info.miles === undefined ? '' : `${milesText(info.miles)}${info.travel === null ? '' : `, about ${info.travel} min`}`;
+  return `${tag ? `<span class="gslot-tag">${tag}</span>` : ''}${away ? `<span class="gslot-meta" title="${esc(away)} from ${esc(name)}'s home">${milesText(info.miles)}</span>` : ''}<button type="button" class="btn ${stretch ? 'btn-secondary' : 'btn-primary'} btn-assign" data-bolt-offer="${s.id}" data-key="slot-${s.id}" aria-label="Offer ${s.role} on ${esc(teams(game))} to ${esc(name)}${tag ? `, ${tag.toLowerCase()}` : ''}">${icon('bolt')}Offer</button>`;
+}
 // The level text split into the age (U15) and the rest (Boys, ECNL...), shown beside the referee squares.
 // Age and gender in one tag (U12M, U12F, U12C for coed). The level is the league the game is played in: the "League" typed on the game,
 // or, until that is filled in, whatever else the level text says (for example ECNL).
@@ -95,10 +108,81 @@ function gridHtml(shown) {
   const open = day.flatMap((g) => g.slots).filter((s) => s.status === 'open').length;
   const head = columns.map(([, c]) => `<div class="grid-colhead"><strong>${esc(c.venue)}</strong><span class="caption">${esc(c.field || 'No field')}</span></div>`).join('');
   const cols = columns.map(([key]) => `<div class="grid-col" role="group" aria-label="${esc(key.replace('|', ', '))}">${day.filter((g) => `${g.venue}|${g.field}` === key).map((g) => gridGame(g, first)).join('')}</div>`).join('');
-  return `<section class="stack"><div class="day-heading"><h2>${longDay(view.gridDay)}</h2><span class="caption">${day.length} ${day.length === 1 ? 'game' : 'games'} · ${open} open ${open === 1 ? 'slot' : 'slots'}</span></div>
+  const banner = view.bolt ? `<div class="bolt-banner" role="status">${icon('bolt')}<div class="grow"><strong>Bolt: ${esc(view.bolt.ref.name)}</strong><span class="caption">Tap Offer on the role you want them to have. Lighter buttons are stretch picks.</span></div>
+      <label class="check"><input type="checkbox" id="bolt-hide-stretch"${view.hideStretch ? ' checked' : ''}> Hide stretch picks</label><button type="button" class="btn btn-secondary" data-bolt-done>Done</button></div>` : '';
+  return `<section class="stack"><div class="day-heading"><h2>${longDay(view.gridDay)}</h2><span class="caption">${day.length} ${day.length === 1 ? 'game' : 'games'} · ${open} open ${open === 1 ? 'slot' : 'slots'}</span></div>${banner}
     <div class="grid-scroll" tabindex="0" role="region" aria-label="Games for ${esc(longDay(view.gridDay))}, one column per field, hour by hour">
       <div class="grid" style="--cols:${columns.length};--hour:${HOUR_PX}px;--hours:${hours.length}"><div class="grid-corner">Time</div>${head}
         <div class="grid-times" aria-hidden="true">${hours.map((h) => `<div class="grid-hour num">${hourName(h)}</div>`).join('')}</div>${cols}</div></div></section>`;
+}
+
+/* ---------- Bolt: referee panel and armed mode ---------- */
+const DAY_ORDER = { free: 0, partial: 1, out: 2 };
+function boltDayText(day) {
+  return day.status === 'out' ? 'Not available' : day.status === 'partial' ? `Free ${clock(day.from)} to ${clock(day.to)}` : 'Free all day';
+}
+function drawBoltList() {
+  const list = $('#bolt-list');
+  if (!list) return;
+  const people = Filters.filterByName(view.boltRefs, view.boltQuery)
+    .sort((a, b) => DAY_ORDER[a.day.status] - DAY_ORDER[b.day.status] || (a.rating ?? 999) - (b.rating ?? 999) || a.name.localeCompare(b.name));
+  list.innerHTML = people.length ? people.map((r) => `<li><button type="button" class="bolt-ref" data-bolt-ref="${r.id}" data-key="bolt-${r.id}" aria-pressed="${Boolean(view.bolt && view.bolt.ref.id === r.id)}">
+      <span class="bolt-mark">${icon('bolt')}</span><span class="grow"><strong>${esc(r.name)}</strong>
+      <span class="caption">${esc(r.rating ? ratingText(r.rating) : 'Not rated')}${r.level ? ` · ${esc(r.level)}` : ''}</span>
+      <span class="caption ${r.day.status === 'out' ? 'error' : 'free'}">${boltDayText(r.day)}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'}` : ''}</span></span></button></li>`).join('')
+    : '<li class="muted">No referees match.</li>';
+}
+function drawBoltPanel() {
+  const panel = $('#bolt-panel');
+  const show = view.mode === 'grid' && Boolean(view.gridDay);
+  panel.hidden = !show;
+  if (!show) return;
+  if (!$('#bolt-list', panel)) {
+    panel.innerHTML = `<h2>${icon('bolt')}Bolt assign</h2><p class="caption" id="bolt-help"></p>
+      <label class="sr-only" for="bolt-search">Search referees</label><input class="input" id="bolt-search" type="search" placeholder="Search referees" autocomplete="off" value="${esc(view.boltQuery)}">
+      <ul class="bolt-list" id="bolt-list"></ul>`;
+  }
+  $('#bolt-help', panel).textContent = view.bolt ? `${view.bolt.ref.name} is picked for ${dayText(view.gridDay)}. Offer them roles on the grid.` : `Pick a referee for ${dayText(view.gridDay)}, then offer them roles on the grid.`;
+  drawBoltList();
+}
+// Loads the day's referees and, if one is picked, which open slots they can take. Called when the day changes and after anything is offered.
+async function boltRefresh() {
+  if (view.mode !== 'grid' || !view.gridDay) return;
+  const day = view.gridDay;
+  try {
+    const [refs, mine] = await Promise.all([api.get(`/api/bolt/referees?date=${day}`),
+      view.bolt ? api.get(`/api/referees/${view.bolt.ref.id}/bolt?date=${day}`) : Promise.resolve(null)]);
+    if (day !== view.gridDay) return; // the day changed while loading
+    view.boltRefs = refs.referees;
+    view.boltDay = day;
+    if (mine) view.bolt = { ref: mine.referee, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
+  } catch (error) {
+    view.boltDay = day; // do not retry in a loop
+    if (view.bolt) view.bolt = null;
+    fail(error);
+  }
+  render();
+}
+async function armBolt(refId) {
+  if (view.bolt && view.bolt.ref.id === refId) { view.bolt = null; return render(); }
+  try {
+    const mine = await api.get(`/api/referees/${refId}/bolt?date=${view.gridDay}`);
+    view.bolt = { ref: mine.referee, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
+  } catch (error) { return fail(error); }
+  render();
+  focusKey(`bolt-${refId}`);
+}
+async function boltOffer(slotId, button) {
+  const referee = view.bolt.ref;
+  await busy(button, async () => {
+    try { await api.post(`/api/slots/${slotId}/offer`, { userId: referee.id }); } catch (error) { return fail(error); }
+    await load();
+    await boltRefresh();
+    refreshSummary();
+    toast(`Offer made to ${referee.name}. They will see it when they sign in.`, async () => {
+      try { await api.post(`/api/slots/${slotId}/undo`); await load(); await boltRefresh(); refreshSummary(); } catch (error) { fail(error); }
+    });
+  });
 }
 
 function render() {
@@ -132,6 +216,8 @@ function render() {
       ? '<div class="card empty"><h2>No games match</h2><p class="muted">Try another search or filter.</p><button type="button" class="btn btn-primary" data-clear>Show all games</button></div>'
       : '<div class="card empty"><h2>No games yet</h2><p class="muted">Add your first game to start assigning referees.</p><button type="button" class="btn btn-cta" data-new-game>Add your first game</button></div>';
   $('#result-count').textContent = `${shown.length} ${shown.length === 1 ? 'game' : 'games'} shown`;
+  drawBoltPanel();
+  if (view.mode === 'grid' && view.gridDay && view.boltDay !== view.gridDay) boltRefresh();
 }
 
 async function openAssign(slotId) {
@@ -551,6 +637,8 @@ function main() {
   panel.addEventListener('input', () => { readPanel(); render(); });
   panel.addEventListener('change', () => { readPanel(); render(); });
   $('#new-game').addEventListener('click', openNewGame);
+  $('main').addEventListener('change', (event) => { if (event.target.id === 'bolt-hide-stretch') { view.hideStretch = event.target.checked; render(); } });
+  $('#bolt-panel').addEventListener('input', (event) => { if (event.target.id === 'bolt-search') { view.boltQuery = event.target.value; drawBoltList(); } });
   // The day buttons and the day list sit above the grid, outside <main>'s list, so they are wired here.
   $('#grid-nav').addEventListener('click', (event) => {
     const step = event.target.closest('[data-grid-step]');
@@ -564,6 +652,11 @@ function main() {
   $('#suggest').addEventListener('click', openSuggest);
   $('main').addEventListener('click', (event) => {
     const filter = event.target.closest('[data-filter]');
+    const boltRef = event.target.closest('[data-bolt-ref]');
+    const boltOfferButton = event.target.closest('[data-bolt-offer]');
+    if (boltRef) { armBolt(Number(boltRef.dataset.boltRef)); return; }
+    if (boltOfferButton) { boltOffer(Number(boltOfferButton.dataset.boltOffer), boltOfferButton); return; }
+    if (event.target.closest('[data-bolt-done]')) { view.bolt = null; render(); focusKey('mode-grid'); return; }
     const mode = event.target.closest('[data-mode]');
     if (mode) { view.mode = mode.dataset.mode; render(); focusKey(mode.dataset.key); return; }
     const assign = event.target.closest('[data-assign]');
