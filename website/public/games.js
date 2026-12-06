@@ -42,7 +42,7 @@ function gameHtml(game) {
 
 /* ---------- grid view: one day, a column for every field, a calendar of hours down the side ---------- */
 // The calendar always shows 7:00 AM to 10:00 PM, hour by hour, and grows if a game falls outside that. A game is as tall as it is long.
-const HOUR_PX = 150;
+const HOUR_PX = 130;
 const GRID_FROM = 7;
 const GRID_TO = 22;
 const gridSlot = (s, game) => {
@@ -204,7 +204,7 @@ function render() {
   renderActive(shown.length);
   const days = [...new Set(shown.map((g) => g.date))];
   $('#mode').innerHTML = [['list', 'List'], ['grid', 'Grid']].map(([key, label]) =>
-    `<button type="button" class="filter" aria-pressed="${view.mode === key}" data-mode="${key}" data-key="mode-${key}">${label}</button>`).join('');
+    `<button type="button" class="seg-btn" aria-pressed="${view.mode === key}" data-mode="${key}" data-key="mode-${key}">${label}</button>`).join('');
   if (view.mode !== 'grid') $('#grid-nav').hidden = true;
   $('#games').innerHTML = days.length && view.mode === 'grid' ? gridHtml(shown)
     : days.length
