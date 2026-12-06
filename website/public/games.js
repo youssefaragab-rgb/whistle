@@ -25,7 +25,7 @@ function slotHtml(s) {
   const action = s.status === 'open' && ASSIGN
     ? `<button type="button" class="btn btn-primary" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role}">Assign</button>` : '';
   return `<li class="slot${s.status === 'open' ? ' slot-open' : ''}" data-key="row-${key}" tabindex="-1">
-    <span class="slot-role">${s.role}</span>${s.ref
+    <span class="slot-role">${s.role}</span>${s.ref && !ASSIGN ? `<span class="slot-name">${esc(s.ref.name)}</span>` : s.ref
       ? `<button type="button" class="name-link slot-name" data-ref="${s.ref.id}" data-slot="${s.id}" data-key="ref-${s.id}" aria-label="${esc(s.ref.name)}, ${s.role}. See details or unassign">${esc(s.ref.name)}</button>`
       : '<span class="slot-name"></span>'}${chip(status)}${action}</li>`;
 }
@@ -33,12 +33,11 @@ function slotHtml(s) {
 function gameHtml(game) {
   // A conflict shows its reason and the way to fix it in the same place.
   const notes = game.slots.filter((s) => s.conflict).map((s) => `<div class="conflict-note">${icon('warn')}<span>${esc(s.ref.name)}: ${esc(s.conflict)}.</span>
-    ${ASSIGN ? `<button type="button" class="btn btn-secondary" data-assign="${s.id}" data-key="slot-${s.id}" aria-label="Replace ${s.role} on ${esc(teams(game))}">Replace ${s.role}</button>` : `<a class="btn btn-secondary" href="/assign?day=${game.date}">Replace on the Assign page</a>`}</div>`).join('');
+    ${ASSIGN ? `<button type="button" class="btn btn-secondary" data-assign="${s.id}" data-key="slot-${s.id}" aria-label="Replace ${s.role} on ${esc(teams(game))}">Replace ${s.role}</button>` : ''}</div>`).join('');
   return `<article class="card game">
     <div><div class="game-time num">${clock(game.start)}</div><div class="caption">${dayText(game.date)}</div></div>
     <div><div class="game-head"><div><h3>${esc(teams(game))}</h3><div class="caption">${esc([game.level, game.preset && game.preset.name, place(game)].filter(Boolean).join(' · '))}</div></div>
-      <div class="row"><a class="btn btn-secondary" href="/assign?day=${game.date}" aria-label="Assign referees to ${esc(teams(game))}">Assign</a>
-      <button type="button" class="btn btn-ghost" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}Edit</button></div></div>
+      <button type="button" class="btn btn-ghost" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}Edit</button></div>
       <ul class="slots" aria-label="Referees">${game.slots.map(slotHtml).join('')}</ul>${notes}</div>
   </article>`;
 }
