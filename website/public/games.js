@@ -213,9 +213,7 @@ function render() {
   ];
   $('#stats').innerHTML = stats.map(([filter, value, label, tone]) =>
     `<button type="button" class="card stat ${tone}" data-filter="${filter}" data-key="stat-${filter}"><strong class="num">${value}</strong><span>${label}</span></button>`).join('');
-  $('#filters').innerHTML = FILTERS.map(([key, label]) =>
-    `<button type="button" class="filter" aria-pressed="${view.f.status === key}" data-filter="${key}" data-key="filter-${key}">${label}</button>`).join('')
-    + `<button type="button" class="filter filter-toggle" id="filters-toggle" aria-expanded="${view.panelOpen}" aria-controls="filter-panel">${icon('gear')}Filters${chips().length ? `<span class="badge" aria-hidden="true">${chips().length}</span><span class="sr-only">, ${chips().length} on</span>` : ''}</button>`;
+  $('#filters').innerHTML = `<button type="button" class="filter filter-toggle" id="filters-toggle" aria-expanded="${view.panelOpen}" aria-controls="filter-panel">${icon('gear')}Filters${chips().length ? `<span class="badge" aria-hidden="true">${chips().length}</span><span class="sr-only">, ${chips().length} on</span>` : ''}</button>`;
 
   syncDistances();
   const shown = Filters.filterGames(view.games, view.f, view.distances);
@@ -591,6 +589,7 @@ function renderPanel() {
   $('#filter-panel').innerHTML = `<form id="filter-form" novalidate aria-label="Game filters">
     <div class="filter-head"><h2>Filters</h2><button type="button" class="btn btn-ghost" data-clear-filters>Clear all</button><button type="button" class="btn btn-primary" data-close-filters>Done</button></div>
     <div class="filter-groups">
+      ${pills({ name: 'status', legend: 'Status', options: FILTERS, value: f.status })}
       <div class="filter-group"><strong>Date</strong>
         <div class="quick-row"><button type="button" class="bubble" data-quick="today">Today</button><button type="button" class="bubble" data-quick="weekend">This weekend</button><button type="button" class="bubble" data-quick="week">Next 7 days</button></div>
         <div class="two">${field('dateFrom', 'From', 'date', f.dateFrom)}${field('dateTo', 'To', 'date', f.dateTo)}</div></div>
@@ -621,7 +620,7 @@ function readPanel() {
   const one = (name, fallback) => (form.querySelector(`input[name="${name}"]:checked`) || { value: fallback }).value;
   Object.assign(view.f, {
     dateFrom: form.elements.dateFrom.value, dateTo: form.elements.dateTo.value, timeFrom: form.elements.timeFrom.value, timeTo: form.elements.timeTo.value,
-    maxMiles: form.elements.maxMiles.value, venues: many('venues'), ages: many('ages'), genders: many('genders'), tiers: many('tiers'),
+    status: one('status', 'all'), maxMiles: form.elements.maxMiles.value, venues: many('venues'), ages: many('ages'), genders: many('genders'), tiers: many('tiers'),
     staffing: many('staffing'), referee: one('referee', ''), nearRef: one('nearRef', ''),
   });
 }
@@ -702,6 +701,7 @@ function main() {
       openReferee(Number(person.dataset.ref), Number(person.dataset.slot));
     } else if (filter) {
       view.f.status = filter.dataset.filter;
+      renderPanel();
       render();
       focusKey(filter.dataset.key);
     } else if (assign) {

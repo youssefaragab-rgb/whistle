@@ -66,11 +66,12 @@
     });
   }
 
-  // The chips shown above the list for everything ticked in the filter panel (not the status chips or the search box).
+  // The chips shown above the list for everything ticked in the filter panel (not the search box).
   // ctx: { refereeName(id) }
   function activeGameFilters(f, ctx = {}) {
     const chips = [];
     const add = (key, value, label) => chips.push({ key, value: String(value), label });
+    if (f.status && f.status !== 'all') add('status', f.status, `Status: ${{ open: 'Open', offered: 'Offered', confirmed: 'Confirmed', conflict: 'Conflict' }[f.status] || f.status}`);
     if (f.dateFrom) add('dateFrom', f.dateFrom, `From ${f.dateFrom}`);
     if (f.dateTo) add('dateTo', f.dateTo, `Until ${f.dateTo}`);
     if (f.timeFrom) add('timeFrom', f.timeFrom, `Starts after ${f.timeFrom}`);
@@ -91,7 +92,7 @@
   function withoutGameFilter(f, key, value) {
     const next = { ...f };
     if (Array.isArray(f[key])) next[key] = f[key].filter((v) => v !== String(value));
-    else next[key] = '';
+    else next[key] = key === 'status' ? 'all' : '';
     if (key === 'maxMiles') next.nearRef = ''; // the distance and the referee it is measured from go together
     return next;
   }

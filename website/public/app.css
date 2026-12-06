@@ -114,7 +114,9 @@ button.stat:hover { box-shadow: var(--shadow-sheet); }
 .conflict-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); color: var(--danger); font-size: 13px; font-weight: 700; }
 
 /* ---------- Games: small count boxes beside the action buttons ---------- */
-.top-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-4); }
+.top-row { position: relative; display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-4); }
+.search-col { flex: 1 1 300px; min-width: 260px; display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-2); }
+.search-col .search { flex: none; width: 100%; }
 .top-row .stats { flex: 0 1 auto; display: flex; gap: var(--space-2); }
 .top-row .stat { flex: none; min-width: 112px; padding: 6px var(--space-3); border-top-width: 3px; }
 .top-row .stat strong { font-size: 26px; line-height: 28px; }
@@ -126,7 +128,7 @@ button.stat:hover { box-shadow: var(--shadow-sheet); }
 /* ---------- Games grid view ---------- */
 .view-bar { display: flex; justify-content: flex-end; }
 .view-bar:has(#grid-nav[hidden]) { display: none; }
-.filter-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 /* List / Grid: one switch with two sides, the chosen side filled. */
 .seg { display: inline-flex; padding: 3px; gap: 2px; border: 1.5px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-300); }
 .seg-btn { min-height: 38px; min-width: 76px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--ink); font: 700 13px/1 var(--font-sans); cursor: pointer; }
