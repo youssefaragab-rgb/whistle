@@ -158,7 +158,7 @@ const BIG_LEVELS = ['U8 Coed', 'U9 Boys', 'U10 Girls', 'U10 Boys', 'U11 Girls', 
 const BIG_CLUBS = [...CLUBS, 'Foothill FC', 'Delta Storm', 'Capitol City SC', 'Golden State Rush', 'Sierra Strikers', 'Bridge City United', 'Valley Thunder', 'Redwood Rovers',
   'Sutter Sharks', 'American River FC', 'Tahoe Peaks', 'Napa Road SC'];
 
-// Adds about 140 open games over the next two weekends, spread across the parks above. Only games and parks: no referees are added or assigned.
+// Adds about 200 open games over the next two weekends, spread across the parks above. Only games and parks: no referees are added or assigned.
 function addBigSchedule(db, leagueId, { today = new Date() } = {}) {
   const league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(leagueId);
   if (!league) throw new Error('There is no league with that number. Run "list" to see them.');
@@ -169,6 +169,8 @@ function addBigSchedule(db, leagueId, { today = new Date() } = {}) {
     const { age, top } = rules.parseLevel(level);
     return (top || age >= 17 ? presets['Test High Level'] : age <= 12 ? presets['Test Base'] : null) ?? null;
   };
+  const defaultLength = league.game_length_min;
+  const lengthOf = (presetId) => (presetId ? db.prepare('SELECT game_length_min AS m FROM presets WHERE id = ?').get(presetId).m : defaultLength);
   return transaction(db, () => {
     BIG_PARKS.forEach(([name, city, lat, lng], i) => db.prepare('INSERT INTO venues (league_id, name, address, lat, lng, geo_address) VALUES (?, ?, ?, ?, ?, ?)')
       .run(leagueId, name, `${10 + i} Test Park Way, ${city}, CA`, lat, lng, `${10 + i} Test Park Way, ${city}, CA`));
@@ -177,19 +179,34 @@ function addBigSchedule(db, leagueId, { today = new Date() } = {}) {
       if ((p + d) % 2) return; // each park hosts games on every other day, so each day has seven busy parks
       const fields = 1 + (p % 3);
       for (let f = 1; f <= fields; f++) {
-        const games = 2 + ((p + f + d) % 2);
+        // Back to back on one field: each game starts 30 minutes after the one before it ends. Parks open at 8, 9 or 10.
+        const games = 3 + ((p + f + d) % 3);
+        let start = 480 + 60 * (p % 3);
         for (let k = 0; k < games; k++) {
           const level = BIG_LEVELS[(n * 5 + p) % BIG_LEVELS.length];
           const home = BIG_CLUBS[(n * 3) % BIG_CLUBS.length];
           const away = BIG_CLUBS[(n * 3 + 5 + (n % 4)) % BIG_CLUBS.length];
+          const presetId = presetFor(level);
           const id = Number(db.prepare('INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, preset_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(leagueId, date, 480 + 90 * k, home, away, level, venue, `Field ${f}`, presetFor(level)).lastInsertRowid);
+            .run(leagueId, date, start, home, away, level, venue, `Field ${f}`, presetId).lastInsertRowid);
           for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(id, role);
+          start += lengthOf(presetId) + 30;
           n += 1;
         }
       }
     }));
     return { games: n, parks: BIG_PARKS.length };
+  });
+}
+
+// Takes the big schedule's 14 parks and every game at them away again (any referee offered on those games is released with them).
+function removeBigSchedule(db, leagueId) {
+  return transaction(db, () => {
+    const names = BIG_PARKS.map((p) => p[0]);
+    const marks = names.map(() => '?').join(',');
+    const games = db.prepare(`DELETE FROM games WHERE league_id = ? AND venue IN (${marks})`).run(leagueId, ...names).changes;
+    db.prepare(`DELETE FROM venues WHERE league_id = ? AND name IN (${marks})`).run(leagueId, ...names);
+    return Number(games);
   });
 }
 
@@ -205,4 +222,4 @@ function unassignAll(db, leagueId) {
   });
 }
 
-module.exports = { addTestData, removeTestData, hasTestData, addBigSchedule, unassignAll, TEST_DOMAIN, TEST_PASSWORD };
+module.exports = { addTestData, removeTestData, hasTestData, addBigSchedule, removeBigSchedule, unassignAll, TEST_DOMAIN, TEST_PASSWORD };

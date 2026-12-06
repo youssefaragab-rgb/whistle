@@ -40,21 +40,36 @@ function gameHtml(game) {
   </article>`;
 }
 
-/* ---------- grid view: one day, a column for every field, a row for every start time ---------- */
+/* ---------- grid view: one day, a column for every field, a calendar of hours down the side ---------- */
+// The calendar always shows 7:00 AM to 10:00 PM, hour by hour, and grows if a game falls outside that. A game is as tall as it is long.
+const HOUR_PX = 150;
+const GRID_FROM = 7;
+const GRID_TO = 22;
 const gridSlot = (s, game) => {
   const key = `slot-${s.id}`;
   const status = shownStatus(s);
-  const who = s.ref
-    ? `<button type="button" class="name-link slot-name" data-ref="${s.ref.id}" data-slot="${s.id}" data-key="ref-${s.id}" aria-label="${esc(s.ref.name)}, ${s.role}. See details or unassign">${esc(s.ref.name)}</button>`
-    : `<button type="button" class="btn btn-primary" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role} on ${esc(teams(game))}">Assign</button>`;
-  return `<li class="gslot gslot-${status}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${who}${s.ref ? chip(status) : ''}</li>`;
+  const inner = s.ref
+    ? `<span class="gslot-who"><button type="button" class="name-link slot-name" data-ref="${s.ref.id}" data-slot="${s.id}" data-key="ref-${s.id}" title="${esc(s.conflict ? `${s.ref.name}: ${s.conflict}` : s.ref.name)}" aria-label="${esc(s.ref.name)}, ${s.role}${s.conflict ? `, conflict: ${esc(s.conflict)}` : ''}. See details or unassign">${esc(s.ref.name)}</button>${chip(status)}</span>`
+    : `<button type="button" class="btn btn-primary btn-assign" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role} on ${esc(teams(game))}">Assign</button>`;
+  return `<li class="gslot gslot-${s.ref ? status : 'open'}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${inner}</li>`;
 };
-const gridGame = (game) => {
-  const notes = game.slots.filter((s) => s.conflict).map((s) => `<div class="conflict-note">${icon('warn')}<span>${esc(s.ref.name)}: ${esc(s.conflict)}.</span>
-    <button type="button" class="btn btn-secondary" data-assign="${s.id}" data-key="slot-${s.id}" aria-label="Replace ${s.role} on ${esc(teams(game))}">Replace ${s.role}</button></div>`).join('');
-  return `<article class="gcard"><div class="gcard-head"><div><strong>${esc(teams(game))}</strong><div class="caption">${esc([game.level, game.preset && game.preset.name].filter(Boolean).join(' · '))}</div></div>
-    <button type="button" class="btn btn-ghost btn-icon" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}</button></div>
-    <ul class="gslots" aria-label="Referees">${game.slots.map((s) => gridSlot(s, game)).join('')}</ul>${notes}</article>`;
+// The level text split into the age (U15) and the rest (Boys, ECNL...), shown beside the referee squares.
+const levelParts = (game) => {
+  const age = String(game.level || '').match(/\bU[- ]?(\d{1,2})\b/i);
+  const rest = String(game.level || '').replace(/\bU[- ]?\d{1,2}\b/i, '').trim();
+  return { age: age ? `U${age[1]}` : '—', level: rest || 'Standard' };
+};
+const gridGame = (game, base) => {
+  const { age, level } = levelParts(game);
+  const top = ((game.start - base * 60) / 60) * HOUR_PX;
+  const height = ((game.length || 90) / 60) * HOUR_PX;
+  return `<article class="gcard" style="top:${top}px;height:${height}px" aria-label="${esc(`${teams(game)}, ${clock(game.start)}`)}">
+    <div class="gcard-head"><strong>${esc(teams(game))}</strong>
+      <button type="button" class="btn btn-ghost btn-icon" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}</button></div>
+    <div class="gcard-body">
+      <ul class="gslots" aria-label="Referees">${game.slots.map((s) => gridSlot(s, game)).join('')}</ul>
+      <dl class="ginfo"><div><dt>Age</dt><dd>${esc(age)}</dd></div><div><dt>Level</dt><dd>${esc(level)}</dd></div><div><dt>Park</dt><dd>${esc(game.venue)}</dd></div></dl>
+    </div></article>`;
 };
 function gridHtml(shown) {
   const days = [...new Set(shown.map((g) => g.date))].sort();
@@ -69,16 +84,17 @@ function gridHtml(shown) {
   const day = shown.filter((g) => g.date === view.gridDay);
   const columns = [...new Map(day.map((g) => [`${g.venue}|${g.field}`, { venue: g.venue, field: g.field }])).entries()]
     .sort((a, b) => a[1].venue.localeCompare(b[1].venue) || String(a[1].field).localeCompare(String(b[1].field), undefined, { numeric: true }));
-  const times = [...new Set(day.map((g) => g.start))].sort((a, b) => a - b);
+  const first = Math.min(GRID_FROM, ...day.map((g) => Math.floor(g.start / 60)));
+  const last = Math.max(GRID_TO, ...day.map((g) => Math.ceil((g.start + (g.length || 90)) / 60)));
+  const hours = Array.from({ length: last - first }, (_, i) => first + i);
+  const hourName = (h) => `${((h + 11) % 12) + 1} ${h < 12 ? 'AM' : 'PM'}`;
   const open = day.flatMap((g) => g.slots).filter((s) => s.status === 'open').length;
-  const head = columns.map(([, c]) => `<div class="grid-colhead" role="columnheader"><strong>${esc(c.venue)}</strong><span class="caption">${esc(c.field || 'No field')}</span></div>`).join('');
-  const rows = times.map((t) => `<div class="grid-time num" role="rowheader">${clock(t)}</div>${columns.map(([key]) => {
-    const cell = day.filter((g) => g.start === t && `${g.venue}|${g.field}` === key);
-    return `<div class="grid-cell" role="cell">${cell.map(gridGame).join('')}</div>`;
-  }).join('')}`).join('');
+  const head = columns.map(([, c]) => `<div class="grid-colhead"><strong>${esc(c.venue)}</strong><span class="caption">${esc(c.field || 'No field')}</span></div>`).join('');
+  const cols = columns.map(([key]) => `<div class="grid-col" role="group" aria-label="${esc(key.replace('|', ', '))}">${day.filter((g) => `${g.venue}|${g.field}` === key).map((g) => gridGame(g, first)).join('')}</div>`).join('');
   return `<section class="stack"><div class="day-heading"><h2>${longDay(view.gridDay)}</h2><span class="caption">${day.length} ${day.length === 1 ? 'game' : 'games'} · ${open} open ${open === 1 ? 'slot' : 'slots'}</span></div>
-    <div class="grid-scroll" tabindex="0" role="region" aria-label="Games for ${esc(longDay(view.gridDay))}, one column per field">
-      <div class="grid" role="table" style="--cols:${columns.length}"><div class="grid-corner" role="columnheader">Time</div>${head}${rows}</div></div></section>`;
+    <div class="grid-scroll" tabindex="0" role="region" aria-label="Games for ${esc(longDay(view.gridDay))}, one column per field, hour by hour">
+      <div class="grid" style="--cols:${columns.length};--hour:${HOUR_PX}px;--hours:${hours.length}"><div class="grid-corner">Time</div>${head}
+        <div class="grid-times" aria-hidden="true">${hours.map((h) => `<div class="grid-hour num">${hourName(h)}</div>`).join('')}</div>${cols}</div></div></section>`;
 }
 
 function render() {

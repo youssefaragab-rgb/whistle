@@ -37,7 +37,8 @@ const HELP = `Whistle admin commands
       Removes exactly what add-test-data added, and nothing else. Saves a backup first.
 
   node website/cli.js add-big-schedule [league number]
-      Adds about 140 open games across 14 made-up parks over the next two weekends, for testing at scale.
+      Adds about 200 open games across 14 made-up parks over the next two weekends, for testing at scale.
+      Games at a park run back to back, 30 minutes from one ending to the next starting. Replaces an earlier big schedule.
       Saves a backup first. Parks are named "Test ...", so remove-test-data takes them away again.
 
   node website/cli.js unassign-all [league number]
@@ -134,7 +135,7 @@ try {
     if (!db.prepare('SELECT 1 FROM leagues WHERE id = ?').get(leagueId)) throw new Error('There is no league with that number. Run "list" to see them.');
     console.log(`Backup saved first: ${backup(db, config.dataDir)}`);
     if (command === 'unassign-all') console.log(`Put ${testdata.unassignAll(db, leagueId)} slots back to open in league ${leagueId}.`);
-    else { const made = testdata.addBigSchedule(db, leagueId); console.log(`Added ${made.games} open games across ${made.parks} parks to league ${leagueId}.`); }
+    else { const removed = testdata.removeBigSchedule(db, leagueId); if (removed) console.log(`Replaced the ${removed} games of the earlier big schedule.`); const made = testdata.addBigSchedule(db, leagueId); console.log(`Added ${made.games} open games across ${made.parks} parks to league ${leagueId}.`); }
   } else if (command === 'demo') {
     demo();
   } else {

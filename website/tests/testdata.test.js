@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { open } = require('../src/db');
 const admin = require('../src/admin');
 const rules = require('../src/rules');
-const { addTestData, removeTestData, hasTestData, addBigSchedule, unassignAll, TEST_DOMAIN } = require('../src/testdata');
+const { addTestData, removeTestData, hasTestData, addBigSchedule, removeBigSchedule, unassignAll, TEST_DOMAIN } = require('../src/testdata');
 
 const TODAY = new Date(2026, 11, 2); // Wednesday 2 December 2026
 const count = (db, sql, ...args) => db.prepare(sql).get(...args).n;
@@ -118,6 +118,17 @@ test('the big schedule adds 100+ open games over many parks, and remove-test-dat
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM venues WHERE league_id = ? AND lat IS NOT NULL AND name LIKE 'Test %'`, leagueId), 3 + 14, 'every test park is on the map');
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE g.venue NOT IN ('Test Fields North', 'Test Fields South', 'Test Park East') AND g.venue LIKE 'Test %' AND s.status <> 'open'`), 0, 'all new games are open');
   assert.throws(() => addBigSchedule(db, leagueId, { today: TODAY }), /already added/);
+  // Games on one field run back to back: each starts 30 minutes after the one before it ends.
+  const lengths = { 'Test High Level': 100, 'Test Base': 80 };
+  const field = db.prepare(`SELECT g.start_min, g.date, COALESCE(p.game_length_min, 90) AS len, g.venue, g.field FROM games g LEFT JOIN presets p ON p.id = g.preset_id WHERE g.venue = 'Test Riverbend Park' ORDER BY g.date, g.field, g.start_min`).all();
+  assert.ok(field.length >= 6);
+  for (let i = 1; i < field.length; i++) {
+    const before = field[i - 1];
+    if (before.date === field[i].date && before.field === field[i].field) assert.equal(field[i].start_min, before.start_min + before.len + 30, 'a 30 minute gap');
+  }
+  void lengths;
+  assert.equal(removeBigSchedule(db, leagueId) > 100, true);
+  addBigSchedule(db, leagueId, { today: TODAY });
 
   assert.ok(unassignAll(db, leagueId) > 0);
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM slots WHERE status <> 'open' OR user_id IS NOT NULL`), 0, 'every slot is open');

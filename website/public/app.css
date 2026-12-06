@@ -117,17 +117,35 @@ button.stat:hover { box-shadow: var(--shadow-sheet); }
 .grid-nav { display: flex; align-items: center; gap: var(--space-2); }
 .grid-nav .input { width: auto; min-width: 220px; }
 .grid-scroll { overflow: auto; max-height: 72vh; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-100); }
-.grid { display: grid; grid-template-columns: 104px repeat(var(--cols), minmax(270px, 1fr)); min-width: min-content; }
-.grid-corner, .grid-colhead { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; justify-content: center; padding: var(--space-2) var(--space-3); min-height: 56px; background: var(--surface-300); border-bottom: 1px solid var(--border-strong); border-left: 1px solid var(--border); }
-.grid-corner { left: 0; z-index: 3; border-left: 0; font-size: 12px; font-weight: 700; color: var(--ink-muted); }
-.grid-time { white-space: nowrap; position: sticky; left: 0; z-index: 1; padding: var(--space-3); background: var(--surface-300); border-top: 1px solid var(--border); font: 700 20px/24px var(--font-display); }
-.grid-cell { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
-.gcard { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-200); }
-.gcard-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); font-size: 13px; }
+.grid { display: grid; grid-template-columns: 96px repeat(var(--cols), minmax(400px, 1fr)); min-width: min-content; }
+.grid-corner, .grid-colhead { position: sticky; top: 0; z-index: 4; display: flex; flex-direction: column; justify-content: center; padding: var(--space-2) var(--space-3); min-height: 56px; background: var(--surface-300); border-bottom: 1px solid var(--border-strong); border-left: 1px solid var(--border); }
+.grid-corner { left: 0; z-index: 5; border-left: 0; font-size: 12px; font-weight: 700; color: var(--ink-muted); }
+.grid-times { position: sticky; left: 0; z-index: 3; background: var(--surface-300); }
+.grid-hour { height: var(--hour); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border); font: 700 18px/22px var(--font-display); white-space: nowrap; }
+/* A column is as tall as the day; faint lines mark each hour and every game sits at its start time, as tall as it is long. */
+.grid-col { position: relative; height: calc(var(--hour) * var(--hours)); border-left: 1px solid var(--border); background-image: linear-gradient(var(--border) 1px, transparent 1px); background-size: 100% var(--hour); }
+.gcard { position: absolute; left: 6px; right: 6px; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-200); box-shadow: var(--shadow-card); }
+.gcard-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: 13px; }
+.gcard-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gcard-head .btn-icon { min-height: 32px; min-width: 32px; padding: 0; position: relative; }
+.gcard-head .btn-icon::after, .btn-assign::after { content: ''; position: absolute; inset: -8px; } /* keeps a 44px touch area around the smaller buttons */
+.gcard-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 148px; gap: var(--space-3); }
 .gslots { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.gslot { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; }
-.gslot .slot-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.gslot .btn { min-height: 44px; }
+.gslot { flex: 1; display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-100); }
+.gslot-open { border-style: dashed; background: var(--surface-200); }
+.gslot-conflict { border-color: var(--danger); }
+.gslot .slot-role { width: 30px; flex: none; }
+.gslot-who { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+.gslot .slot-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.gslot .chip { font-size: 11px; line-height: 16px; padding: 0 8px 0 6px; }
+.btn-assign { position: relative; min-height: 28px; padding: 0 14px; margin-left: auto; font-size: 12px; }
+/* The right side of a card: age, level and park, split by a dull divider. */
+.ginfo { margin: 0; padding-left: var(--space-3); border-left: 1px solid var(--border); display: flex; flex-direction: column; font-size: 12px; }
+.ginfo > div { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; border-top: 1px solid var(--border); }
+.ginfo > div:first-child { border-top: 0; }
+.ginfo dt { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-muted); }
+.ginfo dd { margin: 0; font-weight: 700; line-height: 15px; overflow-wrap: anywhere; font-size: 12px; }
+.ginfo .caption { display: block; font-weight: 400; font-size: 11px; line-height: 14px; }
 
 /* ---------- Home ---------- */
 .home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); align-items: stretch; }
