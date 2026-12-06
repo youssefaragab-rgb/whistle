@@ -21,7 +21,7 @@
 4. Armed-referee mode, click to add and remove slots, counter and Offer button.
 5. Tests: only legal slots offered, other league unreachable, partial failures reported.
 
-## Questions for the owner
-- Should one bolt press also offer to fill the same role (Center, AR1, AR2) on each game, or let the assignor choose the role per game?
-- Should "stretch" (rating does not quite suit) be tappable with a warning, or blocked?
-- Offer to all picked games as one all-or-nothing bundle (Notch does this only for "linked games"), or each game accepted separately?
+## Decisions
+- **Role is picked per game** (decided by the owner). Tapping a game with an armed referee asks which role (Center, AR1 or AR2) from the roles still open on that game; roles the referee cannot take are greyed out with the reason.
+- **Stretch picks** (rating does not quite suit): proposed default is tappable with a visible "Stretch" warning, as in Suggest assignments. Not yet confirmed.
+- **Accepting:** proposed default is each game accepted separately, as offers work today. An all-or-nothing bundle can be added later. Not yet confirmed.
