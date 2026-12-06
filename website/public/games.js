@@ -54,7 +54,7 @@ const gridSlot = (s, game) => {
     : `<button type="button" class="btn btn-primary btn-assign" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role} on ${esc(teams(game))}">Assign</button>`;
   return `<li class="gslot gslot-${s.ref ? status : 'open'}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${inner}</li>`;
 };
-// An open slot while a referee is armed (Bolt): an Offer button if they can take it, otherwise a short reason. Stretch picks are lighter.
+// An open slot while a referee is picked (batch assign): an Offer button if they can take it and batch assign is live, otherwise a short note. Stretch picks are lighter.
 function boltSlot(s, game) {
   const info = view.bolt.slots.get(s.id);
   const name = view.bolt.ref.name;
@@ -62,6 +62,8 @@ function boltSlot(s, game) {
   if (reason) return `<span class="gslot-why" title="${esc(`${name}: ${reason}`)}">${info && info.fit === 'no' && !info.reason ? 'Not suited' : 'Unavailable'}<span class="sr-only">: ${esc(reason)}</span></span>`;
   const stretch = info.fit === 'stretch' || info.fit === 'unrated';
   const tag = info.fit === 'stretch' ? 'Stretch' : info.fit === 'unrated' ? 'Not rated' : '';
+  // Picked once (blue ring): the calendar only shows which spots they could take. Offers need batch assign to be live (green ring).
+  if (!view.bolt.live) return `<span class="gslot-can" title="${esc(`${name} can take this role`)}">${tag ? `${tag} · ` : ''}Can take</span>`;
   if (stretch && view.hideStretch) return `<span class="gslot-why" title="${esc(`${name}: ${tag.toLowerCase()} pick, hidden by the filter`)}">${tag}</span>`;
   const away = info.miles === null || info.miles === undefined ? '' : `${milesText(info.miles)}${info.travel === null ? '' : `, about ${info.travel} min`}`;
   return `${tag ? `<span class="gslot-tag">${tag}</span>` : ''}${away ? `<span class="gslot-meta" title="${esc(away)} from ${esc(name)}'s home">${milesText(info.miles)}</span>` : ''}<button type="button" class="btn ${stretch ? 'btn-secondary' : 'btn-primary'} btn-assign" data-bolt-offer="${s.id}" data-key="slot-${s.id}" aria-label="Offer ${s.role} on ${esc(teams(game))} to ${esc(name)}${tag ? `, ${tag.toLowerCase()}` : ''}">${icon('bolt')}Offer</button>`;
@@ -91,7 +93,6 @@ const gridGame = (game, base) => {
 function gridHtml(shown) {
   const days = [...new Set(shown.map((g) => g.date))].sort();
   if (!days.length) return '';
-  if (!days.includes(view.gridDay)) view.gridDay = days.find((d) => d >= isoDay(new Date())) || days[days.length - 1];
   const index = days.indexOf(view.gridDay);
   $('#grid-nav').hidden = false;
   $('#grid-nav').innerHTML = `<button type="button" class="btn btn-secondary" data-grid-step="-1" ${index === 0 ? 'disabled' : ''} aria-label="Previous day with games">Previous day</button>
@@ -108,10 +109,13 @@ function gridHtml(shown) {
   const open = day.flatMap((g) => g.slots).filter((s) => s.status === 'open').length;
   const head = columns.map(([, c]) => `<div class="grid-colhead"><strong>${esc(c.venue)}</strong><span class="caption">${esc(c.field || 'No field')}</span></div>`).join('');
   const cols = columns.map(([key]) => `<div class="grid-col" role="group" aria-label="${esc(key.replace('|', ', '))}">${day.filter((g) => `${g.venue}|${g.field}` === key).map((g) => gridGame(g, first)).join('')}</div>`).join('');
-  const banner = view.bolt ? `<div class="bolt-banner" role="status">${icon('bolt')}<div class="grow"><strong>Bolt: ${esc(view.bolt.ref.name)}</strong><span class="caption">Tap Offer on the role you want them to have. Lighter buttons are stretch picks.</span></div>
-      <label class="check"><input type="checkbox" id="bolt-hide-stretch"${view.hideStretch ? ' checked' : ''}> Hide stretch picks</label><button type="button" class="btn btn-secondary" data-bolt-done>Done</button></div>` : '';
+  const banner = !view.bolt ? '' : view.bolt.live
+    ? `<div class="bolt-banner is-live" role="status">${icon('bolt')}<div class="grow"><strong>Batch assign is live for ${esc(view.bolt.ref.name)}</strong><span class="caption">Click Offer on each spot you want them in. Lighter buttons are stretch picks.</span></div>
+      <label class="check"><input type="checkbox" id="bolt-hide-stretch"${view.hideStretch ? ' checked' : ''}> Hide stretch picks</label><button type="button" class="btn btn-secondary" data-bolt-done>Done</button></div>`
+    : `<div class="bolt-banner" role="status">${icon('bolt')}<div class="grow"><strong>${esc(view.bolt.ref.name)} is picked</strong><span class="caption">The calendar shows the spots they can take. Double-click their name, or press Go live, to offer them games.</span></div>
+      <button type="button" class="btn btn-primary" data-bolt-live>Go live</button><button type="button" class="btn btn-secondary" data-bolt-done>Done</button></div>`;
   return `<section class="stack"><div class="day-heading"><h2>${longDay(view.gridDay)}</h2><span class="caption">${day.length} ${day.length === 1 ? 'game' : 'games'} · ${open} open ${open === 1 ? 'slot' : 'slots'}</span></div>${banner}
-    <div class="grid-scroll" tabindex="0" role="region" aria-label="Games for ${esc(longDay(view.gridDay))}, one column per field, hour by hour">
+    <div class="grid-scroll" tabindex="0" role="region" aria-label="Calendar for ${esc(longDay(view.gridDay))}, one column per field, hour by hour">
       <div class="grid" style="--cols:${columns.length};--hour:${HOUR_PX}px;--hours:${hours.length}"><div class="grid-corner">Time</div>${head}
         <div class="grid-times" aria-hidden="true">${hours.map((h) => `<div class="grid-hour num">${hourName(h)}</div>`).join('')}</div>${cols}</div></div></section>`;
 }
@@ -126,28 +130,33 @@ function drawBoltList() {
   if (!list) return;
   const people = Filters.filterByName(view.boltRefs, view.boltQuery)
     .sort((a, b) => DAY_ORDER[a.day.status] - DAY_ORDER[b.day.status] || (a.rating ?? 999) - (b.rating ?? 999) || a.name.localeCompare(b.name));
-  list.innerHTML = people.length ? people.map((r) => `<li><button type="button" class="bolt-ref" data-bolt-ref="${r.id}" data-key="bolt-${r.id}" aria-pressed="${Boolean(view.bolt && view.bolt.ref.id === r.id)}">
+  list.innerHTML = people.length ? people.map((r) => `<li><button type="button" class="bolt-ref" data-bolt-ref="${r.id}" data-key="bolt-${r.id}" aria-pressed="${Boolean(view.bolt && view.bolt.ref.id === r.id)}"${view.bolt && view.bolt.ref.id === r.id && view.bolt.live ? ' data-live="true"' : ''}>
       <span class="bolt-mark">${icon('bolt')}</span><span class="grow"><strong>${esc(r.name)}</strong>
       <span class="caption">${esc(r.rating ? ratingText(r.rating) : 'Not rated')}${r.level ? ` · ${esc(r.level)}` : ''}</span>
       <span class="caption ${r.day.status === 'out' ? 'error' : 'free'}">${boltDayText(r.day)}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'}` : ''}</span></span></button></li>`).join('')
     : '<li class="muted">No referees match.</li>';
 }
+// The referee panel is always there, to the right of the games, in both views.
 function drawBoltPanel() {
   const panel = $('#bolt-panel');
-  const show = view.mode === 'grid' && Boolean(view.gridDay);
-  panel.hidden = !show;
-  if (!show) return;
+  panel.hidden = false;
   if (!$('#bolt-list', panel)) {
-    panel.innerHTML = `<h2>${icon('bolt')}Bolt assign</h2><p class="caption" id="bolt-help"></p>
+    panel.innerHTML = `<h2>${icon('bolt')}Batch assign</h2><p class="caption" id="bolt-help"></p>
+      <label class="sr-only" for="bolt-day">Day</label><select class="input" id="bolt-day"></select>
       <label class="sr-only" for="bolt-search">Search referees</label><input class="input" id="bolt-search" type="search" placeholder="Search referees" autocomplete="off" value="${esc(view.boltQuery)}">
       <ul class="bolt-list" id="bolt-list"></ul>`;
   }
-  $('#bolt-help', panel).textContent = view.bolt ? `${view.bolt.ref.name} is picked for ${dayText(view.gridDay)}. Offer them roles on the grid.` : `Pick a referee for ${dayText(view.gridDay)}, then offer them roles on the grid.`;
+  const days = view.allDays || [];
+  $('#bolt-day', panel).innerHTML = days.map((d) => `<option value="${d}"${d === view.gridDay ? ' selected' : ''}>${esc(dayText(d))}</option>`).join('');
+  $('#bolt-day', panel).disabled = !days.length;
+  $('#bolt-help', panel).textContent = !view.gridDay ? 'Add games to batch assign.'
+    : view.bolt ? (view.bolt.live ? `Live for ${view.bolt.ref.name}. Click their spots on the calendar.` : `${view.bolt.ref.name} is picked. Double-click again to go live.`)
+    : 'Click a referee to see their spots. Double-click to batch assign.';
   drawBoltList();
 }
 // Loads the day's referees and, if one is picked, which open slots they can take. Called when the day changes and after anything is offered.
 async function boltRefresh() {
-  if (view.mode !== 'grid' || !view.gridDay) return;
+  if (!view.gridDay) return;
   const day = view.gridDay;
   try {
     const [refs, mine] = await Promise.all([api.get(`/api/bolt/referees?date=${day}`),
@@ -155,7 +164,7 @@ async function boltRefresh() {
     if (day !== view.gridDay) return; // the day changed while loading
     view.boltRefs = refs.referees;
     view.boltDay = day;
-    if (mine) view.bolt = { ref: mine.referee, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
+    if (mine) view.bolt = { ref: mine.referee, live: view.bolt.live, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
   } catch (error) {
     view.boltDay = day; // do not retry in a loop
     if (view.bolt) view.bolt = null;
@@ -163,12 +172,14 @@ async function boltRefresh() {
   }
   render();
 }
-async function armBolt(refId) {
-  if (view.bolt && view.bolt.ref.id === refId) { view.bolt = null; return render(); }
+// One click picks a referee (blue ring); a double click goes live (green ring). Clicking the picked referee once more puts them back.
+async function armBolt(refId, { live = false, toggle = false } = {}) {
+  if (toggle && view.bolt && view.bolt.ref.id === refId) { view.bolt = null; return render(); }
   try {
     const mine = await api.get(`/api/referees/${refId}/bolt?date=${view.gridDay}`);
-    view.bolt = { ref: mine.referee, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
+    view.bolt = { ref: mine.referee, live, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
   } catch (error) { return fail(error); }
+  if (live && view.mode !== 'grid') view.mode = 'grid'; // batch assign works on the calendar
   render();
   focusKey(`bolt-${refId}`);
 }
@@ -183,6 +194,13 @@ async function boltOffer(slotId, button) {
       try { await api.post(`/api/slots/${slotId}/undo`); await load(); await boltRefresh(); refreshSummary(); } catch (error) { fail(error); }
     });
   });
+}
+
+// The day the referee panel and the calendar work on: the next day with games, unless one was chosen.
+function chooseDay(shown) {
+  const days = [...new Set(shown.map((g) => g.date))].sort();
+  if (!days.includes(view.gridDay)) view.gridDay = days.length ? days.find((d) => d >= isoDay(new Date())) || days[days.length - 1] : '';
+  return days;
 }
 
 function render() {
@@ -203,7 +221,8 @@ function render() {
   const shown = Filters.filterGames(view.games, view.f, view.distances);
   renderActive(shown.length);
   const days = [...new Set(shown.map((g) => g.date))];
-  $('#mode').innerHTML = [['list', 'List'], ['grid', 'Grid']].map(([key, label]) =>
+  view.allDays = chooseDay(shown);
+  $('#mode').innerHTML = [['list', 'List'], ['grid', 'Calendar']].map(([key, label]) =>
     `<button type="button" class="seg-btn" aria-pressed="${view.mode === key}" data-mode="${key}" data-key="mode-${key}">${label}</button>`).join('');
   if (view.mode !== 'grid') $('#grid-nav').hidden = true;
   $('#games').innerHTML = days.length && view.mode === 'grid' ? gridHtml(shown)
@@ -217,7 +236,7 @@ function render() {
       : '<div class="card empty"><h2>No games yet</h2><p class="muted">Add your first game to start assigning referees.</p><button type="button" class="btn btn-cta" data-new-game>Add your first game</button></div>';
   $('#result-count').textContent = `${shown.length} ${shown.length === 1 ? 'game' : 'games'} shown`;
   drawBoltPanel();
-  if (view.mode === 'grid' && view.gridDay && view.boltDay !== view.gridDay) boltRefresh();
+  if (view.gridDay && view.boltDay !== view.gridDay) boltRefresh();
 }
 
 async function openAssign(slotId) {
@@ -638,6 +657,11 @@ function main() {
   panel.addEventListener('change', () => { readPanel(); render(); });
   $('#new-game').addEventListener('click', openNewGame);
   $('main').addEventListener('change', (event) => { if (event.target.id === 'bolt-hide-stretch') { view.hideStretch = event.target.checked; render(); } });
+  $('#bolt-panel').addEventListener('dblclick', (event) => {
+    const person = event.target.closest('[data-bolt-ref]');
+    if (person) armBolt(Number(person.dataset.boltRef), { live: true });
+  });
+  $('#bolt-panel').addEventListener('change', (event) => { if (event.target.id === 'bolt-day') { view.gridDay = event.target.value; render(); } });
   $('#bolt-panel').addEventListener('input', (event) => { if (event.target.id === 'bolt-search') { view.boltQuery = event.target.value; drawBoltList(); } });
   // The day buttons and the day list sit above the grid, outside <main>'s list, so they are wired here.
   $('#grid-nav').addEventListener('click', (event) => {
@@ -654,7 +678,8 @@ function main() {
     const filter = event.target.closest('[data-filter]');
     const boltRef = event.target.closest('[data-bolt-ref]');
     const boltOfferButton = event.target.closest('[data-bolt-offer]');
-    if (boltRef) { armBolt(Number(boltRef.dataset.boltRef)); return; }
+    if (boltRef) { if (event.detail < 2) armBolt(Number(boltRef.dataset.boltRef), { toggle: true }); return; } // a double click is handled below
+    if (event.target.closest('[data-bolt-live]')) { armBolt(view.bolt.ref.id, { live: true }); return; }
     if (boltOfferButton) { boltOffer(Number(boltOfferButton.dataset.boltOffer), boltOfferButton); return; }
     if (event.target.closest('[data-bolt-done]')) { view.bolt = null; render(); focusKey('mode-grid'); return; }
     const mode = event.target.closest('[data-mode]');

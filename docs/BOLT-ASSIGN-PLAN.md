@@ -1,4 +1,4 @@
-# Bolt assign (built)
+# Batch assign (built; this plan was written under the name "Bolt assign")
 
 Built in the Games grid view: a referee panel on the right, pick a referee, then press Offer on the role you want on any game that day. The server (`GET /api/referees/:id/bolt` and `GET /api/bolt/referees`) decides which slots they can take; offers use the normal offer rule and are accepted one by one. Not built: a one-tap "whole column" offer, and the live "hide stretch" in the Assign sheet.
 

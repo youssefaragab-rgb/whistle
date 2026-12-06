@@ -20,10 +20,11 @@ function renderNav() {
     const items = group.items.map(([label, glyph, href, countKey]) => {
       const count = countKey && SUMMARY[countKey];
       const badge = count ? `<span class="badge" aria-hidden="true">${count}</span><span class="sr-only">, ${count} ${BADGE_LABEL[countKey]}</span>` : '';
-      if (!href) return `<span class="nav-item" aria-disabled="true">${icon(glyph)}<span class="grow">${esc(label)}</span><span class="soon">Soon</span></span>`;
+      // Pages that do not exist yet stay in the header, dimmed and not clickable (no "Soon" tag; a tooltip and screen reader text say why).
+      if (!href) return `<span class="nav-item" aria-disabled="true" title="Coming soon">${icon(glyph)}<span class="grow">${esc(label)}</span><span class="sr-only"> (coming soon)</span></span>`;
       return `<a class="nav-item" href="${href}"${label === page ? ' aria-current="page"' : ''}>${icon(glyph)}<span class="grow">${esc(label)}</span>${badge}</a>`;
     }).join('');
-    return (group.label ? `<div class="nav-label">${group.label}</div>` : '') + items;
+    return items;
   }).join('');
   const open = sidebar.classList.contains('open');
   sidebar.innerHTML = `
