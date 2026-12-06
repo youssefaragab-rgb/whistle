@@ -1,7 +1,7 @@
 // Assignor: Games page.
 const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['confirmed', 'Confirmed'], ['conflict', 'Conflict']];
 const asked = new URLSearchParams(location.search).get('show');
-const view = { games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: Filters.newGameFilters(), panelOpen: false };
+const view = { mode: 'list', gridDay: '', games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: Filters.newGameFilters(), panelOpen: false };
 view.f.status = FILTERS.some(([key]) => key === asked) ? asked : 'all';
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
@@ -40,6 +40,47 @@ function gameHtml(game) {
   </article>`;
 }
 
+/* ---------- grid view: one day, a column for every field, a row for every start time ---------- */
+const gridSlot = (s, game) => {
+  const key = `slot-${s.id}`;
+  const status = shownStatus(s);
+  const who = s.ref
+    ? `<button type="button" class="name-link slot-name" data-ref="${s.ref.id}" data-slot="${s.id}" data-key="ref-${s.id}" aria-label="${esc(s.ref.name)}, ${s.role}. See details or unassign">${esc(s.ref.name)}</button>`
+    : `<button type="button" class="btn btn-primary" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role} on ${esc(teams(game))}">Assign</button>`;
+  return `<li class="gslot gslot-${status}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${who}${s.ref ? chip(status) : ''}</li>`;
+};
+const gridGame = (game) => {
+  const notes = game.slots.filter((s) => s.conflict).map((s) => `<div class="conflict-note">${icon('warn')}<span>${esc(s.ref.name)}: ${esc(s.conflict)}.</span>
+    <button type="button" class="btn btn-secondary" data-assign="${s.id}" data-key="slot-${s.id}" aria-label="Replace ${s.role} on ${esc(teams(game))}">Replace ${s.role}</button></div>`).join('');
+  return `<article class="gcard"><div class="gcard-head"><div><strong>${esc(teams(game))}</strong><div class="caption">${esc([game.level, game.preset && game.preset.name].filter(Boolean).join(' · '))}</div></div>
+    <button type="button" class="btn btn-ghost btn-icon" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}</button></div>
+    <ul class="gslots" aria-label="Referees">${game.slots.map((s) => gridSlot(s, game)).join('')}</ul>${notes}</article>`;
+};
+function gridHtml(shown) {
+  const days = [...new Set(shown.map((g) => g.date))].sort();
+  if (!days.length) return '';
+  if (!days.includes(view.gridDay)) view.gridDay = days.find((d) => d >= isoDay(new Date())) || days[days.length - 1];
+  const index = days.indexOf(view.gridDay);
+  $('#grid-nav').hidden = false;
+  $('#grid-nav').innerHTML = `<button type="button" class="btn btn-secondary" data-grid-step="-1" ${index === 0 ? 'disabled' : ''} aria-label="Previous day with games">Previous day</button>
+    <label class="sr-only" for="grid-day">Day</label>
+    <select class="input" id="grid-day">${days.map((d) => `<option value="${d}"${d === view.gridDay ? ' selected' : ''}>${esc(longDay(d))}</option>`).join('')}</select>
+    <button type="button" class="btn btn-secondary" data-grid-step="1" ${index === days.length - 1 ? 'disabled' : ''} aria-label="Next day with games">Next day</button>`;
+  const day = shown.filter((g) => g.date === view.gridDay);
+  const columns = [...new Map(day.map((g) => [`${g.venue}|${g.field}`, { venue: g.venue, field: g.field }])).entries()]
+    .sort((a, b) => a[1].venue.localeCompare(b[1].venue) || String(a[1].field).localeCompare(String(b[1].field), undefined, { numeric: true }));
+  const times = [...new Set(day.map((g) => g.start))].sort((a, b) => a - b);
+  const open = day.flatMap((g) => g.slots).filter((s) => s.status === 'open').length;
+  const head = columns.map(([, c]) => `<div class="grid-colhead" role="columnheader"><strong>${esc(c.venue)}</strong><span class="caption">${esc(c.field || 'No field')}</span></div>`).join('');
+  const rows = times.map((t) => `<div class="grid-time num" role="rowheader">${clock(t)}</div>${columns.map(([key]) => {
+    const cell = day.filter((g) => g.start === t && `${g.venue}|${g.field}` === key);
+    return `<div class="grid-cell" role="cell">${cell.map(gridGame).join('')}</div>`;
+  }).join('')}`).join('');
+  return `<section class="stack"><div class="day-heading"><h2>${longDay(view.gridDay)}</h2><span class="caption">${day.length} ${day.length === 1 ? 'game' : 'games'} · ${open} open ${open === 1 ? 'slot' : 'slots'}</span></div>
+    <div class="grid-scroll" tabindex="0" role="region" aria-label="Games for ${esc(longDay(view.gridDay))}, one column per field">
+      <div class="grid" role="table" style="--cols:${columns.length}"><div class="grid-corner" role="columnheader">Time</div>${head}${rows}</div></div></section>`;
+}
+
 function render() {
   const slots = allSlots();
   const stats = [
@@ -58,7 +99,11 @@ function render() {
   const shown = Filters.filterGames(view.games, view.f, view.distances);
   renderActive(shown.length);
   const days = [...new Set(shown.map((g) => g.date))];
-  $('#games').innerHTML = days.length
+  $('#mode').innerHTML = [['list', 'List'], ['grid', 'Grid']].map(([key, label]) =>
+    `<button type="button" class="filter" aria-pressed="${view.mode === key}" data-mode="${key}" data-key="mode-${key}">${label}</button>`).join('');
+  if (view.mode !== 'grid') $('#grid-nav').hidden = true;
+  $('#games').innerHTML = days.length && view.mode === 'grid' ? gridHtml(shown)
+    : days.length
     ? days.map((date) => {
       const list = shown.filter((g) => g.date === date);
       return `<section class="stack"><div class="day-heading"><h2>${longDay(date)}</h2><span class="caption">${list.length} ${list.length === 1 ? 'game' : 'games'}</span></div>${list.map(gameHtml).join('')}</section>`;
@@ -484,9 +529,21 @@ function main() {
   panel.addEventListener('input', () => { readPanel(); render(); });
   panel.addEventListener('change', () => { readPanel(); render(); });
   $('#new-game').addEventListener('click', openNewGame);
+  // The day buttons and the day list sit above the grid, outside <main>'s list, so they are wired here.
+  $('#grid-nav').addEventListener('click', (event) => {
+    const step = event.target.closest('[data-grid-step]');
+    if (!step) return;
+    const days = [...new Set(Filters.filterGames(view.games, view.f, view.distances).map((g) => g.date))].sort();
+    view.gridDay = days[Math.max(0, Math.min(days.length - 1, days.indexOf(view.gridDay) + Number(step.dataset.gridStep)))];
+    render();
+    focusKey('mode-grid');
+  });
+  $('#grid-nav').addEventListener('change', (event) => { if (event.target.id === 'grid-day') { view.gridDay = event.target.value; render(); } });
   $('#suggest').addEventListener('click', openSuggest);
   $('main').addEventListener('click', (event) => {
     const filter = event.target.closest('[data-filter]');
+    const mode = event.target.closest('[data-mode]');
+    if (mode) { view.mode = mode.dataset.mode; render(); focusKey(mode.dataset.key); return; }
     const assign = event.target.closest('[data-assign]');
     const edit = event.target.closest('[data-edit-game]');
     const quick = event.target.closest('[data-quick]');

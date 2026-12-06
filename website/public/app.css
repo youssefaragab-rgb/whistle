@@ -112,6 +112,23 @@ button.stat:hover { box-shadow: var(--shadow-sheet); }
 .slot .btn { min-height: 44px; border-radius: var(--radius-pill); }
 .conflict-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); color: var(--danger); font-size: 13px; font-weight: 700; }
 
+/* ---------- Games grid view ---------- */
+.view-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.grid-nav { display: flex; align-items: center; gap: var(--space-2); }
+.grid-nav .input { width: auto; min-width: 220px; }
+.grid-scroll { overflow: auto; max-height: 72vh; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-100); }
+.grid { display: grid; grid-template-columns: 104px repeat(var(--cols), minmax(270px, 1fr)); min-width: min-content; }
+.grid-corner, .grid-colhead { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; justify-content: center; padding: var(--space-2) var(--space-3); min-height: 56px; background: var(--surface-300); border-bottom: 1px solid var(--border-strong); border-left: 1px solid var(--border); }
+.grid-corner { left: 0; z-index: 3; border-left: 0; font-size: 12px; font-weight: 700; color: var(--ink-muted); }
+.grid-time { white-space: nowrap; position: sticky; left: 0; z-index: 1; padding: var(--space-3); background: var(--surface-300); border-top: 1px solid var(--border); font: 700 20px/24px var(--font-display); }
+.grid-cell { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
+.gcard { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-200); }
+.gcard-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); font-size: 13px; }
+.gslots { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.gslot { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; }
+.gslot .slot-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.gslot .btn { min-height: 44px; }
+
 /* ---------- Home ---------- */
 .home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); align-items: stretch; }
 /* The two columns are the same width, and an empty box stretches to the height of its neighbour so the page looks even. */
