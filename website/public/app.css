@@ -113,6 +113,16 @@ button.stat:hover { box-shadow: var(--shadow-sheet); }
 .slot .btn { min-height: 44px; border-radius: var(--radius-pill); }
 .conflict-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); color: var(--danger); font-size: 13px; font-weight: 700; }
 
+/* ---------- Games: small count boxes beside the action buttons ---------- */
+.top-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-4); }
+.top-row .stats { flex: 0 1 auto; display: flex; gap: var(--space-2); }
+.top-row .stat { flex: none; min-width: 112px; padding: 6px var(--space-3); border-top-width: 3px; }
+.top-row .stat strong { font-size: 26px; line-height: 28px; }
+.top-row .stat span { font-size: 12px; line-height: 16px; }
+.action-block { display: flex; flex-direction: column; gap: var(--space-2); width: 300px; }
+.action-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.action-block .btn { width: 100%; }
+
 /* ---------- Games grid view ---------- */
 .view-bar { display: flex; justify-content: flex-end; }
 .view-bar:has(#grid-nav[hidden]) { display: none; }
