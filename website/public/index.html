@@ -24,19 +24,16 @@
           <div class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-5-5"/></svg>
             <label class="sr-only" for="search">Search teams, venues or referees</label>
             <input class="input" id="search" type="search" placeholder="Search teams, venues, referees" autocomplete="off"></div>
-          <div class="filter-row"><div class="filters" id="filters" role="group" aria-label="Filters"></div>
-            <div class="seg" id="mode" role="group" aria-label="How to show games"></div></div>
+          <div class="filter-row"><div class="filters" id="filters" role="group" aria-label="Filters"></div></div>
         </div>
         <div class="action-block">
           <div class="action-pair"><a class="btn btn-secondary" href="/import">Import schedule</a><button type="button" class="btn btn-cta" id="new-game" aria-haspopup="dialog">New game</button></div>
-          <button type="button" class="btn btn-secondary" id="suggest">Suggest assignments</button>
         </div>
         <section class="filter-popover" id="filter-panel" hidden aria-label="Filters"></section>
       </div>
-      <div class="view-bar"><div class="grid-nav" id="grid-nav" hidden></div></div>
       <div class="active-filters" id="active-filters"></div>
       <p class="sr-only" id="result-count" role="status"></p>
-      <div class="games-layout"><div class="stack" id="games"></div><aside class="bolt-panel" id="bolt-panel" aria-label="Batch assign: referees"></aside></div>
+      <div class="stack" id="games"></div>
     </div>
   </main>
 </div>

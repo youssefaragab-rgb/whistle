@@ -1,7 +1,9 @@
-// Assignor: Games page.
+// Assignor: the Games page (the schedule: add, import, edit, see who is on each game) and the Assign page (calendar, batch assign, suggestions).
+// The same script runs both; ASSIGN says which one this is.
+const ASSIGN = document.body.dataset.page === 'Assign';
 const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['confirmed', 'Confirmed'], ['conflict', 'Conflict']];
 const asked = new URLSearchParams(location.search).get('show');
-const view = { mode: 'list', gridDay: '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', hideStretch: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: Filters.newGameFilters(), panelOpen: false };
+const view = { mode: ASSIGN ? 'grid' : 'list', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', hideStretch: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: Filters.newGameFilters(), panelOpen: false };
 view.f.status = FILTERS.some(([key]) => key === asked) ? asked : 'all';
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
@@ -20,7 +22,7 @@ async function load() {
 function slotHtml(s) {
   const key = `slot-${s.id}`;
   const status = shownStatus(s);
-  const action = s.status === 'open'
+  const action = s.status === 'open' && ASSIGN
     ? `<button type="button" class="btn btn-primary" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role}">Assign</button>` : '';
   return `<li class="slot${s.status === 'open' ? ' slot-open' : ''}" data-key="row-${key}" tabindex="-1">
     <span class="slot-role">${s.role}</span>${s.ref
@@ -31,11 +33,12 @@ function slotHtml(s) {
 function gameHtml(game) {
   // A conflict shows its reason and the way to fix it in the same place.
   const notes = game.slots.filter((s) => s.conflict).map((s) => `<div class="conflict-note">${icon('warn')}<span>${esc(s.ref.name)}: ${esc(s.conflict)}.</span>
-    <button type="button" class="btn btn-secondary" data-assign="${s.id}" data-key="slot-${s.id}" aria-label="Replace ${s.role} on ${esc(teams(game))}">Replace ${s.role}</button></div>`).join('');
+    ${ASSIGN ? `<button type="button" class="btn btn-secondary" data-assign="${s.id}" data-key="slot-${s.id}" aria-label="Replace ${s.role} on ${esc(teams(game))}">Replace ${s.role}</button>` : `<a class="btn btn-secondary" href="/assign?day=${game.date}">Replace on the Assign page</a>`}</div>`).join('');
   return `<article class="card game">
     <div><div class="game-time num">${clock(game.start)}</div><div class="caption">${dayText(game.date)}</div></div>
     <div><div class="game-head"><div><h3>${esc(teams(game))}</h3><div class="caption">${esc([game.level, game.preset && game.preset.name, place(game)].filter(Boolean).join(' · '))}</div></div>
-      <button type="button" class="btn btn-ghost" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}Edit</button></div>
+      <div class="row"><a class="btn btn-secondary" href="/assign?day=${game.date}" aria-label="Assign referees to ${esc(teams(game))}">Assign</a>
+      <button type="button" class="btn btn-ghost" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}Edit</button></div></div>
       <ul class="slots" aria-label="Referees">${game.slots.map(slotHtml).join('')}</ul>${notes}</div>
   </article>`;
 }
@@ -220,9 +223,7 @@ function render() {
   renderActive(shown.length);
   const days = [...new Set(shown.map((g) => g.date))];
   view.allDays = chooseDay(shown);
-  $('#mode').innerHTML = [['list', 'List'], ['grid', 'Calendar']].map(([key, label]) =>
-    `<button type="button" class="seg-btn" aria-pressed="${view.mode === key}" data-mode="${key}" data-key="mode-${key}">${label}</button>`).join('');
-  if (view.mode !== 'grid') $('#grid-nav').hidden = true;
+  if (view.mode !== 'grid' && $('#grid-nav')) $('#grid-nav').hidden = true;
   $('#games').innerHTML = days.length && view.mode === 'grid' ? gridHtml(shown)
     : days.length
     ? days.map((date) => {
@@ -233,8 +234,10 @@ function render() {
       ? '<div class="card empty"><h2>No games match</h2><p class="muted">Try another search or filter.</p><button type="button" class="btn btn-primary" data-clear>Show all games</button></div>'
       : '<div class="card empty"><h2>No games yet</h2><p class="muted">Add your first game to start assigning referees.</p><button type="button" class="btn btn-cta" data-new-game>Add your first game</button></div>';
   $('#result-count').textContent = `${shown.length} ${shown.length === 1 ? 'game' : 'games'} shown`;
-  drawBoltPanel();
-  if (view.gridDay && view.boltDay !== view.gridDay) boltRefresh();
+  if (ASSIGN) {
+    drawBoltPanel();
+    if (view.gridDay && view.boltDay !== view.gridDay) boltRefresh();
+  }
 }
 
 async function openAssign(slotId) {
@@ -654,25 +657,27 @@ function main() {
   panel.addEventListener('submit', (event) => event.preventDefault());
   panel.addEventListener('input', () => { readPanel(); render(); });
   panel.addEventListener('change', () => { readPanel(); render(); });
-  $('#new-game').addEventListener('click', openNewGame);
+  if ($('#new-game')) $('#new-game').addEventListener('click', openNewGame);
   $('main').addEventListener('change', (event) => { if (event.target.id === 'bolt-hide-stretch') { view.hideStretch = event.target.checked; render(); } });
-  $('#bolt-panel').addEventListener('dblclick', (event) => {
-    const person = event.target.closest('[data-bolt-ref]');
-    if (person) armBolt(Number(person.dataset.boltRef), { live: true });
-  });
-  $('#bolt-panel').addEventListener('change', (event) => { if (event.target.id === 'bolt-day') { view.gridDay = event.target.value; render(); } });
-  $('#bolt-panel').addEventListener('input', (event) => { if (event.target.id === 'bolt-search') { view.boltQuery = event.target.value; drawBoltList(); } });
-  // The day buttons and the day list sit above the grid, outside <main>'s list, so they are wired here.
-  $('#grid-nav').addEventListener('click', (event) => {
-    const step = event.target.closest('[data-grid-step]');
-    if (!step) return;
-    const days = [...new Set(Filters.filterGames(view.games, view.f, view.distances).map((g) => g.date))].sort();
-    view.gridDay = days[Math.max(0, Math.min(days.length - 1, days.indexOf(view.gridDay) + Number(step.dataset.gridStep)))];
-    render();
-    focusKey('mode-grid');
-  });
-  $('#grid-nav').addEventListener('change', (event) => { if (event.target.id === 'grid-day') { view.gridDay = event.target.value; render(); } });
-  $('#suggest').addEventListener('click', openSuggest);
+  if (ASSIGN) {
+    $('#bolt-panel').addEventListener('dblclick', (event) => {
+      const person = event.target.closest('[data-bolt-ref]');
+      if (person) armBolt(Number(person.dataset.boltRef), { live: true });
+    });
+    $('#bolt-panel').addEventListener('change', (event) => { if (event.target.id === 'bolt-day') { view.gridDay = event.target.value; render(); } });
+    $('#bolt-panel').addEventListener('input', (event) => { if (event.target.id === 'bolt-search') { view.boltQuery = event.target.value; drawBoltList(); } });
+    // The day buttons and the day list sit above the grid, outside <main>'s list, so they are wired here.
+    $('#grid-nav').addEventListener('click', (event) => {
+      const step = event.target.closest('[data-grid-step]');
+      if (!step) return;
+      const days = [...new Set(Filters.filterGames(view.games, view.f, view.distances).map((g) => g.date))].sort();
+      view.gridDay = days[Math.max(0, Math.min(days.length - 1, days.indexOf(view.gridDay) + Number(step.dataset.gridStep)))];
+      render();
+      focusKey('mode-grid');
+    });
+    $('#grid-nav').addEventListener('change', (event) => { if (event.target.id === 'grid-day') { view.gridDay = event.target.value; render(); } });
+  }
+  if ($('#suggest')) $('#suggest').addEventListener('click', openSuggest);
   $('main').addEventListener('click', (event) => {
     const filter = event.target.closest('[data-filter]');
     const boltRef = event.target.closest('[data-bolt-ref]');

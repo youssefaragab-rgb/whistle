@@ -93,6 +93,8 @@ test('pages are protected and files cannot be read from outside the public folde
   const ref = browser(w.base);
   await ref.call('POST', '/api/login', { email: 'alex@example.com', password: PASSWORD });
   assert.equal((await ref.call('GET', '/')).headers.get('location'), '/home', 'a referee is sent to the referee home');
+  assert.equal((await ref.call('GET', '/assign')).headers.get('location'), '/home', 'the Assign page is for assignors');
+  assert.equal((await anon.call('GET', '/assign')).headers.get('location'), '/login');
   const boss = browser(w.base);
   await boss.call('POST', '/api/login', { email: 'boss@example.com', password: PASSWORD });
   assert.equal((await boss.call('GET', '/home')).headers.get('location'), '/', 'an assignor is sent to the assignor home');

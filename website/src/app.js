@@ -7,6 +7,7 @@ const { send, serveFile } = require('./http');
 // Which page each address shows, and who may see it. "role: null" means anyone, signed in or not.
 const PAGES = {
   '/': { file: 'index.html', role: 'assignor' },
+  '/assign': { file: 'assign.html', role: 'assignor' },
   '/referees': { file: 'referees.html', role: 'assignor' },
   '/settings': { file: 'settings.html', role: 'assignor' },
   '/import': { file: 'import.html', role: 'assignor' },

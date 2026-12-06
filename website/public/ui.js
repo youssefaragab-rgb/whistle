@@ -5,7 +5,7 @@ let SUMMARY = {}; // numbers shown on sidebar badges
 // Files now live under Reports (the only thing there so far). Messages is the icon at the top right, not a menu item.
 const NAV = {
   assignor: [
-    { items: [['Dashboard', 'home'], ['Games', 'cal', '/', 'openSlots'], ['Referees', 'users', '/referees'], ['Clubs & Leagues', 'trophy'], ['Pay', 'dollar'], ['Reports', 'chart', '/files']] },
+    { items: [['Dashboard', 'home'], ['Games', 'cal', '/'], ['Assign', 'cal', '/assign', 'openSlots'], ['Referees', 'users', '/referees'], ['Competitions', 'trophy'], ['Pay', 'dollar'], ['Reports', 'chart', '/files']] },
   ],
   referee: [{ items: [['Home', 'home', '/home', 'offers'], ['Availability', 'cal', '/availability'], ['Pay', 'dollar', '/pay'], ['Profile', 'users', '/profile']] }],
 };
@@ -35,8 +35,8 @@ function renderNav() {
       const count = countKey && SUMMARY[countKey];
       const badge = count ? `<span class="badge" aria-hidden="true">${count}</span><span class="sr-only">, ${count} ${BADGE_LABEL[countKey]}</span>` : '';
       // Pages that do not exist yet stay in the header, dimmed and not clickable (no "Soon" tag; a tooltip and screen reader text say why).
-      if (!href) return `<span class="nav-item" aria-disabled="true" title="Coming soon">${icon(glyph)}<span class="grow">${esc(label)}</span><span class="sr-only"> (coming soon)</span></span>`;
-      return `<a class="nav-item" href="${href}"${label === page ? ' aria-current="page"' : ''}>${icon(glyph)}<span class="grow">${esc(label)}</span>${badge}</a>`;
+      if (!href) return `<span class="nav-item" aria-disabled="true" title="Coming soon"><span class="grow">${esc(label)}</span><span class="sr-only"> (coming soon)</span></span>`;
+      return `<a class="nav-item" href="${href}"${label === page ? ' aria-current="page"' : ''}><span class="grow">${esc(label)}</span>${badge}</a>`;
     }).join('');
     return items;
   }).join('');
