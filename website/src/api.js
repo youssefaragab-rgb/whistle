@@ -71,7 +71,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   const gameById = (gameId) => db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.id = ?`).get(gameId);
   const feesOf = (game) => ({ CR: game.fee_cr, AR1: game.fee_ar1, AR2: game.fee_ar2 });
   const heldGames = (userId) => db.prepare(`SELECT ${GAME_COLUMNS} FROM slots s JOIN games g ON g.id = s.game_id ${GAME_JOINS}
-    WHERE s.user_id = ? AND s.status IN ('offered', 'confirmed')`).all(userId);
+    WHERE s.user_id = ? AND s.status IN ('offered', 'confirmed') AND g.cancelled = 0`).all(userId);
   // The league's own game length and pay (used by games with no preset), set by its assignor.
   const settingsFor = (leagueId) => {
     const row = db.prepare('SELECT game_length_min, fee_cr, fee_ar1, fee_ar2, arrive_early_min FROM leagues WHERE id = ?').get(leagueId);
@@ -154,7 +154,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       view.push({
         id: game.id, date: game.date, start: game.start_min, home: game.home, away: game.away, level: game.level,
         venue: game.venue, venueAddress: venueAddress.get(game.venue.toLowerCase()) || '', field: game.field, miles: game.miles, length: game.length_min,
-        arriveEarly: game.arrive_early_min, earlyMin: game.early_min, division: game.division,
+        arriveEarly: game.arrive_early_min, earlyMin: game.early_min, division: game.division, cancelled: Boolean(game.cancelled),
         preset: game.preset_id ? { id: game.preset_id, name: game.preset_name } : null,
         slots: mine.filter((s) => !onlyUserId || s.user_id === onlyUserId).map((s) => {
           const conflict = s.user_id && s.status !== 'open'
@@ -199,7 +199,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('GET', '/api/me', 'any', async ({ user }) => ({ user: publicUser(user) }));
 
   route('GET', '/api/summary', 'any', async ({ user }) => (user.role === 'assignor'
-    ? { openSlots: db.prepare(`SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE g.league_id = ? AND s.status = 'open'`).get(user.league_id).n }
+    ? { openSlots: db.prepare(`SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE g.league_id = ? AND s.status = 'open' AND g.cancelled = 0`).get(user.league_id).n }
     : { offers: db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status = 'offered'`).get(user.id).n }));
 
   /* ---------- invitations ---------- */
@@ -712,7 +712,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const early = body.arriveEarly === undefined || body.arriveEarly === null || body.arriveEarly === '' ? null : body.arriveEarly;
     if (early !== null && rules.checkEarly(early)) throw new HttpError(400, rules.checkEarly(early));
     return {
-      date: body.date, presetId, arriveEarly: early, division: text(body.division, 'League', { max: 40, optional: true }),
+      date: body.date, presetId, arriveEarly: early, cancelled: body.cancelled === true ? 1 : 0, division: text(body.division, 'League', { max: 40, optional: true }),
       home: text(body.home, 'Home team', { max: 60 }), away: text(body.away, 'Away team', { max: 60 }),
       level: text(body.level, 'Age group and level', { max: 40, optional: true }), venue: text(body.venue, 'Venue', { max: 60 }),
       field: text(body.field, 'Field', { max: 20, optional: true }), start: whole(body.start, 'Start time', { min: 0, max: 1439 }),
@@ -728,8 +728,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('POST', '/api/games', 'assignor', async ({ body, user }) => {
     const game = gameFields(body, user.league_id);
     const gameId = transaction(db, () => {
-      const result = db.prepare(`INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles, preset_id, arrive_early_min, division) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(user.league_id, game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly, game.division);
+      const result = db.prepare(`INSERT INTO games (league_id, date, start_min, home, away, level, venue, field, miles, preset_id, arrive_early_min, division, cancelled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(user.league_id, game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly, game.division, game.cancelled);
       const gameRow = Number(result.lastInsertRowid);
       for (const role of ['CR', 'AR1', 'AR2']) db.prepare('INSERT INTO slots (game_id, role) VALUES (?, ?)').run(gameRow, role);
       return gameRow;
@@ -743,8 +743,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('PUT', '/api/games/:id', 'assignor', async ({ params, body, user }) => {
     const existing = gameInLeague(params.id, user.league_id);
     const game = gameFields(body, user.league_id);
-    db.prepare('UPDATE games SET date = ?, start_min = ?, home = ?, away = ?, level = ?, venue = ?, field = ?, miles = ?, preset_id = ?, arrive_early_min = ?, division = ? WHERE id = ?')
-      .run(game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly, game.division, existing.id);
+    db.prepare('UPDATE games SET date = ?, start_min = ?, home = ?, away = ?, level = ?, venue = ?, field = ?, miles = ?, preset_id = ?, arrive_early_min = ?, division = ?, cancelled = ? WHERE id = ?')
+      .run(game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly, game.division, game.cancelled, existing.id);
     // Referees on the game are told when the teams, date, time or place changed. Changing only the level or miles is not worth an email.
     const after = { ...existing, date: game.date, start_min: game.start, home: game.home, away: game.away, venue: game.venue, field: game.field };
     if (['date', 'start_min', 'home', 'away', 'venue', 'field'].some((key) => existing[key] !== after[key])) {
@@ -892,7 +892,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     if (!person.active) throw new HttpError(409, `${person.name} is inactive.`);
     const held = heldGames(person.id);
     const home = spotOf(person);
-    const games = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date = ? ORDER BY g.start_min, g.id`).all(user.league_id, date);
+    const games = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date = ? AND g.cancelled = 0 ORDER BY g.start_min, g.id`).all(user.league_id, date);
     const slots = [];
     for (const game of games) {
       const rows = db.prepare('SELECT s.id, s.role, s.status, s.user_id FROM slots s WHERE s.game_id = ? ORDER BY ' + ROLE_ORDER).all(game.id);
@@ -912,6 +912,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   function makeOffer(slotId, refereeId, actor) {
     const slot = slotForLeague(slotId, actor.league_id);
     const game = gameById(slot.game_id);
+    if (game.cancelled) throw new HttpError(409, 'This game is cancelled. Uncancel it before offering it to anyone.');
     const target = db.prepare(`SELECT u.id, u.name, u.email FROM ${REF_FROM} WHERE u.id = ? AND m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1`).get(refereeId, actor.league_id);
     if (!target) throw new HttpError(404, 'That referee was not found.');
     if (db.prepare('SELECT 1 FROM slots WHERE game_id = ? AND user_id = ? AND id <> ?').get(game.id, target.id, slot.id)) {
@@ -947,7 +948,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('POST', '/api/assign/suggest', 'assignor', async ({ user }) => {
     const parkKey = (g) => `${g.date}|${g.venue.toLowerCase()}`;
     const end = (g) => g.start_min + (g.length_min ?? rules.GAME_LENGTH);
-    const upcoming = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date >= ?`).all(user.league_id, todayText())
+    const upcoming = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date >= ? AND g.cancelled = 0`).all(user.league_id, todayText())
       .map((game) => ({ game, level: rules.parseLevel(game.level) }));
     // One group per park and day. Days go in date order; on a day the park with the biggest game goes first, so it gets first pick of referees.
     const groups = new Map();

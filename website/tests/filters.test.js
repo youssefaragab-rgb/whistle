@@ -228,3 +228,19 @@ test('within N miles of a referee uses their distance to each park; without a re
   assert.equal(F.withoutGameFilter(withF({ maxMiles: '15', nearRef: '11' }), 'maxMiles', '15').nearRef, '', 'removing the distance also removes the referee');
   assert.deepEqual(F.activeGameFilters(withF({ nearRef: '11' }), { nearName: () => 'Avery' }).map((c) => c.label), ['Near Avery']);
 });
+
+test('future and past split games by whether they have started, and the state switch splits assigned, missing and cancelled', () => {
+  const now = { date: '2026-12-06', minutes: 700 }; // Sunday 11:40 AM
+  // Game 1 (Dec 5) and the 9:00 AM game on Dec 6 are past; the 1:00 PM game that day and later days are future.
+  const today9 = game(5, { date: '2026-12-06', start: 540 });
+  const all = [...GAMES, today9];
+  assert.deepEqual(ids(F.filterGames(all, withF({ when: 'future' }), null, now)), [2, 3, 4]);
+  assert.deepEqual(ids(F.filterGames(all, withF({ when: 'past' }), null, now)), [1, 5]);
+  assert.deepEqual(ids(F.filterGames(all, withF({ when: '' }), null, now)), [1, 2, 3, 4, 5], 'no choice shows everything');
+  const cancelled = game(6, { cancelled: true });
+  const list = [...GAMES, cancelled];
+  assert.deepEqual(ids(F.filterGames(list, withF({ state: 'assigned' }))), [3], 'every slot has someone on it');
+  assert.deepEqual(ids(F.filterGames(list, withF({ state: 'missing' }))), [1, 2, 4], 'a slot is still open; cancelled games are not missing anything');
+  assert.deepEqual(ids(F.filterGames(list, withF({ state: 'cancelled' }))), [6]);
+  assert.deepEqual(ids(F.filterGames(list, withF({ state: 'all' }))), [1, 2, 3, 4, 6]);
+});

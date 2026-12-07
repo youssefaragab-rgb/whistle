@@ -181,6 +181,8 @@ const MIGRATIONS = [
    ALTER TABLE games ADD COLUMN arrive_early_min INTEGER;`,
   // 13: the league or division a game is played in (for example "Sac Valley Premier"). Optional, free text, set by the assignor.
   `ALTER TABLE games ADD COLUMN division TEXT NOT NULL DEFAULT '';`,
+  // 14: a game can be marked cancelled. It stays on the schedule but stops counting as open work or as a clash.
+  `ALTER TABLE games ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 function open(file) {

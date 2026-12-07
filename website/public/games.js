@@ -3,7 +3,9 @@
 const ASSIGN = document.body.dataset.page === 'Assign';
 const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['confirmed', 'Confirmed'], ['conflict', 'Conflict']];
 const asked = new URLSearchParams(location.search).get('show');
-const view = { mode: ASSIGN ? 'grid' : 'list', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', hideStretch: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: Filters.newGameFilters(), panelOpen: false };
+// Games page filters start on Future; the Assign page shows every game.
+const freshFilters = () => { const f = Filters.newGameFilters(); if (!ASSIGN) f.when = 'future'; return f; };
+const view = { selected: new Set(), hideEmpty: false, venueNames: [], dateOpen: false, month: '', anchor: '', mode: ASSIGN ? 'grid' : 'list', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', hideStretch: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: freshFilters(), panelOpen: false };
 view.f.status = FILTERS.some(([key]) => key === asked) ? asked : 'all';
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
@@ -11,8 +13,13 @@ const allSlots = () => view.games.flatMap((g) => g.slots);
 const shownStatus = (s) => (s.conflict ? 'conflict' : s.status);
 
 async function load() {
-  const [games, presets, people] = await Promise.all([api.get('/api/games'), api.get('/api/presets'), api.get('/api/referees')]);
-  view.games = games.games;
+  const [games, presets, people, parks] = await Promise.all([api.get('/api/games'), api.get('/api/presets'), api.get('/api/referees'),
+    ASSIGN ? Promise.resolve({ venues: [] }) : api.get('/api/venues')]);
+  // Cancelled games stay on the Games page, but there is nothing to assign on them.
+  view.games = ASSIGN ? games.games.filter((g) => !g.cancelled) : games.games;
+  view.venueNames = parks.venues.map((v) => v.name);
+  const ids = new Set(view.games.map((g) => g.id));
+  view.selected = new Set([...view.selected].filter((id) => ids.has(id)));
   view.referees = people.referees.filter((r) => r.active);
   view.presets = presets.presets;
   renderPanel();
@@ -30,14 +37,18 @@ function slotHtml(s) {
       : '<span class="slot-name"></span>'}${chip(status)}${action}</li>`;
 }
 
+// The little tick box on every game: on a list card, a calendar card and a spreadsheet row. Several can be picked at once.
+const selBtn = (game) => `<button type="button" class="selbtn" data-select="${game.id}" data-key="sel-${game.id}" aria-pressed="${view.selected.has(game.id)}" aria-label="Select ${esc(teams(game))}"><span class="selbox">${icon('check')}</span></button>`;
+const cancelledTag = (game) => (game.cancelled ? ' <span class="tag-cancelled">Cancelled</span>' : '');
+
 function gameHtml(game) {
   // A conflict shows its reason and the way to fix it in the same place.
   const notes = game.slots.filter((s) => s.conflict).map((s) => `<div class="conflict-note">${icon('warn')}<span>${esc(s.ref.name)}: ${esc(s.conflict)}.</span>
     ${ASSIGN ? `<button type="button" class="btn btn-secondary" data-assign="${s.id}" data-key="slot-${s.id}" aria-label="Replace ${s.role} on ${esc(teams(game))}">Replace ${s.role}</button>` : ''}</div>`).join('');
-  return `<article class="card game">
+  return `<article class="card game${view.selected.has(game.id) ? ' is-selected' : ''}${game.cancelled ? ' is-cancelled' : ''}">
     <div><div class="game-time num">${clock(game.start)}</div><div class="caption">${dayText(game.date)}</div></div>
-    <div><div class="game-head"><div><h3>${esc(teams(game))}</h3><div class="caption">${esc([game.level, game.preset && game.preset.name, place(game)].filter(Boolean).join(' · '))}</div></div>
-      <button type="button" class="btn btn-ghost" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}Edit</button></div>
+    <div><div class="game-head"><div><h3>${esc(teams(game))}${cancelledTag(game)}</h3><div class="caption">${esc([game.level, game.preset && game.preset.name, place(game)].filter(Boolean).join(' · '))}</div></div>
+      <div class="row">${selBtn(game)}<button type="button" class="btn btn-ghost" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}Edit</button></div></div>
       <ul class="slots" aria-label="Referees">${game.slots.map(slotHtml).join('')}</ul>${notes}</div>
   </article>`;
 }
@@ -51,7 +62,9 @@ const gridSlot = (s, game) => {
   const key = `slot-${s.id}`;
   const status = shownStatus(s);
   const bolt = view.bolt && s.status === 'open' ? boltSlot(s, game) : null;
-  const inner = bolt ? bolt : s.ref
+  const inner = !ASSIGN ? (s.ref
+    ? `<span class="gslot-who"><span class="slot-name" title="${esc(s.conflict ? `${s.ref.name}: ${s.conflict}` : s.ref.name)}">${esc(s.ref.name)}</span>${chip(status)}</span>`
+    : '<span class="slot-name muted">Open</span>') : bolt ? bolt : s.ref
     ? `<span class="gslot-who"><button type="button" class="name-link slot-name" data-ref="${s.ref.id}" data-slot="${s.id}" data-key="ref-${s.id}" title="${esc(s.conflict ? `${s.ref.name}: ${s.conflict}` : s.ref.name)}" aria-label="${esc(s.ref.name)}, ${s.role}${s.conflict ? `, conflict: ${esc(s.conflict)}` : ''}. See details or unassign">${esc(s.ref.name)}</button>${chip(status)}</span>`
     : `<button type="button" class="btn btn-primary btn-assign" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role} on ${esc(teams(game))}">Assign</button>`;
   return `<li class="gslot gslot-${s.ref ? status : 'open'}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${inner}</li>`;
@@ -84,14 +97,23 @@ const gridGame = (game, base) => {
   const { age, level } = levelParts(game);
   const top = ((game.start - base * 60) / 60) * HOUR_PX;
   const height = ((game.length || 90) / 60) * HOUR_PX;
-  return `<article class="gcard" style="top:${top}px;height:${height}px" aria-label="${esc(`${teams(game)}, ${clock(game.start)}`)}">
-    <div class="gcard-head"><strong>${esc(teams(game))}</strong>
+  return `<article class="gcard${view.selected.has(game.id) ? ' is-selected' : ''}${game.cancelled ? ' is-cancelled' : ''}" style="top:${top}px;height:${height}px" aria-label="${esc(`${teams(game)}, ${clock(game.start)}`)}">
+    <div class="gcard-head"><strong>${esc(teams(game))}${cancelledTag(game)}</strong>${ASSIGN ? '' : selBtn(game)}
       <button type="button" class="btn btn-ghost btn-icon" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}</button></div>
     <div class="gcard-body">
       <ul class="gslots" aria-label="Referees">${game.slots.map((s) => gridSlot(s, game)).join('')}</ul>
       <dl class="ginfo"><div><dt>Age</dt><dd>${esc(age)}</dd></div><div><dt>Level</dt><dd>${esc(level)}</dd></div></dl>
     </div></article>`;
 };
+// Every park in the league (the parks list plus any park named on a game), each with every field a game has used there.
+function parkColumns() {
+  const columns = new Map();
+  const names = new Map(view.venueNames.map((n) => [n.toLowerCase(), n]));
+  view.games.forEach((g) => names.set(g.venue.toLowerCase(), names.get(g.venue.toLowerCase()) || g.venue));
+  names.forEach((name, key) => columns.set(`${key}|`, { venue: name, field: '' }));
+  view.games.forEach((g) => { if (g.field) { columns.delete(`${g.venue.toLowerCase()}|`); columns.set(`${g.venue.toLowerCase()}|${g.field}`, { venue: names.get(g.venue.toLowerCase()), field: g.field }); } });
+  return columns;
+}
 function gridHtml(shown) {
   const days = [...new Set(shown.map((g) => g.date))].sort();
   if (!days.length) return '';
@@ -100,17 +122,23 @@ function gridHtml(shown) {
   $('#grid-nav').innerHTML = `<button type="button" class="btn btn-secondary" data-grid-step="-1" ${index === 0 ? 'disabled' : ''} aria-label="Previous day with games">Previous day</button>
     <label class="sr-only" for="grid-day">Day</label>
     <select class="input" id="grid-day">${days.map((d) => `<option value="${d}"${d === view.gridDay ? ' selected' : ''}>${esc(longDay(d))}</option>`).join('')}</select>
-    <button type="button" class="btn btn-secondary" data-grid-step="1" ${index === days.length - 1 ? 'disabled' : ''} aria-label="Next day with games">Next day</button>`;
+    <button type="button" class="btn btn-secondary" data-grid-step="1" ${index === days.length - 1 ? 'disabled' : ''} aria-label="Next day with games">Next day</button>
+    ${ASSIGN ? '' : `<label class="check"><input type="checkbox" id="hide-empty"${view.hideEmpty ? ' checked' : ''}> Hide empty parks and fields</label>`}`;
   const day = shown.filter((g) => g.date === view.gridDay);
-  const columns = [...new Map(day.map((g) => [`${g.venue}|${g.field}`, { venue: g.venue, field: g.field }])).entries()]
+  // The Assign page shows a column for each field that has a game that day. The Games page shows every park the league has, with all the
+  // fields known there, unless "Hide empty parks and fields" is on, which leaves out the ones with no game that day.
+  const used = new Set(day.map((g) => `${g.venue.toLowerCase()}|${g.field}`));
+  const everyColumn = ASSIGN ? new Map() : parkColumns();
+  day.forEach((g) => everyColumn.set(`${g.venue.toLowerCase()}|${g.field}`, { venue: g.venue, field: g.field }));
+  const columns = [...everyColumn.entries()].filter(([key]) => ASSIGN || !view.hideEmpty || used.has(key))
     .sort((a, b) => a[1].venue.localeCompare(b[1].venue) || String(a[1].field).localeCompare(String(b[1].field), undefined, { numeric: true }));
   const first = Math.min(GRID_FROM, ...day.map((g) => Math.floor(g.start / 60)));
   const last = Math.max(GRID_TO, ...day.map((g) => Math.ceil((g.start + (g.length || 90)) / 60)));
   const hours = Array.from({ length: last - first }, (_, i) => first + i);
   const hourName = (h) => `${((h + 11) % 12) + 1} ${h < 12 ? 'AM' : 'PM'}`;
   const open = day.flatMap((g) => g.slots).filter((s) => s.status === 'open').length;
-  const head = columns.map(([, c]) => `<div class="grid-colhead"><strong>${esc(c.venue)}</strong><span class="caption">${esc(c.field || 'No field')}</span></div>`).join('');
-  const cols = columns.map(([key]) => `<div class="grid-col" role="group" aria-label="${esc(key.replace('|', ', '))}">${day.filter((g) => `${g.venue}|${g.field}` === key).map((g) => gridGame(g, first)).join('')}</div>`).join('');
+  const head = columns.map(([key, c]) => `<div class="grid-colhead${used.has(key) ? '' : ' is-empty'}"><strong>${esc(c.venue)}</strong><span class="caption">${esc(c.field || 'No field')}</span></div>`).join('');
+  const cols = columns.map(([key, c]) => `<div class="grid-col" role="group" aria-label="${esc(`${c.venue}, ${c.field || 'no field'}`)}">${day.filter((g) => `${g.venue.toLowerCase()}|${g.field}` === key).map((g) => gridGame(g, first)).join('')}</div>`).join('');
   const banner = !view.bolt ? '' : view.bolt.live
     ? `<div class="bolt-banner is-live" role="status">${icon('bolt')}<div class="grow"><strong>Batch assign is live for ${esc(view.bolt.ref.name)}</strong><span class="caption">Click Offer on each spot you want them in. Lighter buttons are stretch picks.</span></div>
       <label class="check"><input type="checkbox" id="bolt-hide-stretch"${view.hideStretch ? ' checked' : ''}> Hide stretch picks</label><button type="button" class="btn btn-secondary" data-bolt-done>Done</button></div>`
@@ -205,34 +233,190 @@ function chooseDay(shown) {
   return days;
 }
 
+/* ---------- spreadsheet view and download ---------- */
+// One row per game, the same six columns on the page and in the downloaded file.
+const SHEET_HEAD = ['Game #', 'Date and time', 'Age and level', 'Location', 'Teams', 'Officials'];
+const ageLevel = (game) => {
+  const { age, level } = levelParts(game);
+  const parts = [age, level].filter((p) => p !== '—');
+  return parts.length ? parts.join(' · ') : String(game.level || '—');
+};
+const officialText = (s) => `${s.role}: ${s.ref ? `${s.ref.name}${s.status === 'offered' ? ' (offered)' : ''}` : 'Open'}`;
+const sheetRow = (game) => ({
+  num: `#${game.id}`, when: `${game.date} ${clock(game.start)}`, ageLevel: ageLevel(game),
+  where: [game.venue, game.field].filter(Boolean).join(' · '), teams: `${teams(game)}${game.cancelled ? ' (Cancelled)' : ''}`,
+  officials: game.slots.map(officialText).join('; '),
+});
+function sheetHtml(list) {
+  return `<div class="sheet-wrap" tabindex="0" role="region" aria-label="Games as a spreadsheet"><table class="games-table">
+    <thead><tr><th scope="col" class="col-select"><span class="sr-only">Select</span></th>${SHEET_HEAD.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead>
+    <tbody>${list.map((g) => {
+      const r = sheetRow(g);
+      return `<tr class="${view.selected.has(g.id) ? 'is-selected' : ''}${g.cancelled ? ' is-cancelled' : ''}"><td class="col-select">${selBtn(g)}</td>
+        <td class="num">${r.num}</td><td><strong class="num">${dayText(g.date)}</strong> <span class="num">${clock(g.start)}</span></td><td>${esc(r.ageLevel)}</td><td>${esc(r.where)}</td>
+        <td>${esc(teams(g))}${cancelledTag(g)}</td>
+        <td><ul class="officials">${g.slots.map((s) => `<li><span class="slot-role">${s.role}</span> ${s.ref ? `${esc(s.ref.name)}${s.status === 'offered' ? ' <span class="caption">(offered)</span>' : ''}` : '<span class="muted">Open</span>'}</li>`).join('')}</ul></td></tr>`;
+    }).join('')}</tbody></table></div>`;
+}
+// A spreadsheet cell that starts with = + - or @ would be read as a formula when the file is opened, so it gets a quote in front.
+const csvCell = (value) => {
+  let text = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+function downloadGames(list) {
+  const rows = [SHEET_HEAD, ...list.map((g) => { const r = sheetRow(g); return [r.num, r.when, r.ageLevel, r.where, r.teams, r.officials]; })];
+  const file = new Blob(['﻿', rows.map((row) => row.map(csvCell).join(',')).join('\r\n'), '\r\n'], { type: 'text/csv;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = `whistle-games-${isoDay(new Date())}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  toast(`Downloaded ${list.length} ${list.length === 1 ? 'game' : 'games'}. Open the file in Excel, Numbers or Google Sheets.`);
+}
+
+/* ---------- picking games (Games page) ---------- */
+// What the page is showing right now, in the order shown. Select all, Download and the picked games all work from this.
+let shownGames = [];
+function applySelection() {
+  document.querySelectorAll('[data-select]').forEach((button) => {
+    const on = view.selected.has(Number(button.dataset.select));
+    button.setAttribute('aria-pressed', String(on));
+    const holder = button.closest('.game, .gcard, tr');
+    if (holder) holder.classList.toggle('is-selected', on);
+  });
+  const picked = shownGames.filter((g) => view.selected.has(g.id)).length;
+  const all = $('#select-all');
+  all.setAttribute('aria-pressed', picked === 0 ? 'false' : picked === shownGames.length ? 'true' : 'mixed');
+  $('.selbox', all).dataset.box = picked === 0 ? 'none' : picked === shownGames.length ? 'all' : 'some';
+  const bar = $('#select-bar');
+  const n = view.selected.size;
+  bar.hidden = n === 0;
+  if (!n) return;
+  bar.innerHTML = `<strong class="num">${n} selected</strong>
+    <button type="button" class="btn" data-bar-edit ${n === 1 ? '' : 'disabled'} title="${n === 1 ? 'Edit this game' : 'Pick one game to edit. Editing several at once is coming soon.'}">${icon('gear')}Edit${n === 1 ? '' : ' (one at a time)'}</button>
+    <button type="button" class="btn" data-bar-download>${icon('file')}Download</button>
+    <button type="button" class="btn" data-bar-clear>Clear</button>`;
+}
+function toggleSelect(id) {
+  if (view.selected.has(id)) view.selected.delete(id); else view.selected.add(id);
+  applySelection();
+}
+function toggleSelectAll() {
+  const everyone = shownGames.length > 0 && shownGames.every((g) => view.selected.has(g.id));
+  shownGames.forEach((g) => (everyone ? view.selected.delete(g.id) : view.selected.add(g.id)));
+  applySelection();
+}
+
+/* ---------- the date picker: one day, or a range of days ---------- */
+const pad2 = (n) => String(n).padStart(2, '0');
+function dateLabel() {
+  const { dateFrom, dateTo } = view.f;
+  if (!dateFrom) return 'Any date';
+  return !dateTo || dateTo === dateFrom ? dayText(dateFrom) : `${dayText(dateFrom)} – ${dayText(dateTo)}`;
+}
+function quickRange(kind) {
+  const today = new Date();
+  const day = today.getDay();
+  if (kind === 'today') return [isoDay(today), isoDay(today)];
+  if (kind === 'week') return [isoDay(today), isoDay(addDays(today, 6))];
+  if (kind === 'weekend') return day === 0 ? [isoDay(today), isoDay(today)] : [isoDay(addDays(today, day === 6 ? 0 : 6 - day)), isoDay(addDays(today, day === 6 ? 1 : 7 - day))];
+  return ['', ''];
+}
+function setDates(from, to) {
+  view.f.dateFrom = from;
+  view.f.dateTo = to;
+  view.anchor = '';
+  if ($('#filter-form') && $('#filter-form').elements.dateFrom) { $('#filter-form').elements.dateFrom.value = from; $('#filter-form').elements.dateTo.value = to; }
+  render();
+  if (view.dateOpen) drawDate();
+}
+function drawDate() {
+  const pop = $('#date-pop');
+  if (!view.month) view.month = (view.f.dateFrom || isoDay(new Date())).slice(0, 7);
+  const [y, m] = view.month.split('-').map(Number);
+  const lead = new Date(y, m - 1, 1).getDay();
+  const count = new Date(y, m, 0).getDate();
+  const today = isoDay(new Date());
+  const withGames = new Set(view.games.map((g) => g.date));
+  const lo = view.f.dateFrom;
+  const hi = view.f.dateTo || view.f.dateFrom;
+  const cells = Array.from({ length: lead }, () => '<span></span>');
+  for (let d = 1; d <= count; d++) {
+    const iso = `${y}-${pad2(m)}-${pad2(d)}`;
+    const inside = lo && iso >= lo && iso <= hi;
+    const edge = iso === lo || iso === hi;
+    cells.push(`<button type="button" class="cal-day${edge ? ' is-edge' : inside ? ' is-in' : ''}${iso === today ? ' is-today' : ''}${withGames.has(iso) ? ' has-games' : ''}" data-cal-day="${iso}" aria-pressed="${Boolean(inside)}" aria-label="${esc(longDay(iso))}${withGames.has(iso) ? ', has games' : ''}">${d}</button>`);
+  }
+  pop.innerHTML = `<div class="quick-row"><button type="button" class="bubble" data-quick="today">Today</button><button type="button" class="bubble" data-quick="weekend">This weekend</button><button type="button" class="bubble" data-quick="week">Next 7 days</button><button type="button" class="bubble" data-quick="any">Any date</button></div>
+    <div class="cal-head"><button type="button" class="btn btn-ghost btn-icon" data-cal-month="-1" aria-label="Previous month">&lsaquo;</button><strong>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong><button type="button" class="btn btn-ghost btn-icon" data-cal-month="1" aria-label="Next month">&rsaquo;</button></div>
+    <div class="cal-grid" role="group" aria-label="Days">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<span class="cal-dow" aria-hidden="true">${d}</span>`).join('')}${cells.join('')}</div>
+    <p class="caption">${view.anchor ? 'Now click the last day of the range. Click the same day again for just that day.' : 'Click a day, or click a day and then another to pick a range. A dot means games that day.'}</p>
+    <div class="row between"><button type="button" class="btn btn-ghost" data-quick="any">Clear</button><button type="button" class="btn btn-primary" data-date-done>Done</button></div>`;
+}
+const openDate = () => { view.dateOpen = true; view.month = ''; $('#date-pop').hidden = false; $('#date-button').setAttribute('aria-expanded', 'true'); drawDate(); };
+const closeDate = () => { view.dateOpen = false; view.anchor = ''; $('#date-pop').hidden = true; $('#date-button').setAttribute('aria-expanded', 'false'); };
+function pickDay(iso) {
+  if (!view.anchor) { view.anchor = iso; setDates(iso, iso); view.anchor = iso; drawDate(); return; }
+  const [from, to] = [view.anchor, iso].sort();
+  setDates(from, to);
+  drawDate();
+}
+
+// Keeps the controls above the list in step with the filter: which side of each switch is on, the date label, the count.
+function syncToolbar(shown) {
+  const f = view.f;
+  document.querySelectorAll('[data-when]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.when === f.when)));
+  document.querySelectorAll('[data-state]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.state === f.state)));
+  document.querySelectorAll('#views [data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === view.mode)));
+  $('#date-label').textContent = dateLabel();
+  const live = shown.filter((g) => !g.cancelled).length;
+  const off = shown.length - live;
+  $('#games-count').textContent = `${live} ${live === 1 ? 'game' : 'games'} scheduled${off ? ` · ${off} cancelled` : ''}`;
+}
+
 function render() {
   const slots = allSlots();
-  const stats = [
-    ['all', view.games.length, 'Games scheduled', 'stat-blue'],
-    ['open', slots.filter((s) => s.status === 'open').length, 'Open slots', 'stat-red'],
-    ['offered', slots.filter((s) => s.status === 'offered').length, 'Awaiting reply', 'stat-blue'],
-    ['conflict', slots.filter((s) => s.conflict).length, 'Conflicts', 'stat-red'],
-  ];
-  $('#stats').innerHTML = stats.map(([filter, value, label, tone]) =>
-    `<button type="button" class="card stat ${tone}" data-filter="${filter}" data-key="stat-${filter}"><strong class="num">${value}</strong><span>${label}</span></button>`).join('');
+  if (ASSIGN) {
+    const stats = [
+      ['all', view.games.length, 'Games scheduled', 'stat-blue'],
+      ['open', slots.filter((s) => s.status === 'open').length, 'Open slots', 'stat-red'],
+      ['offered', slots.filter((s) => s.status === 'offered').length, 'Awaiting reply', 'stat-blue'],
+      ['conflict', slots.filter((s) => s.conflict).length, 'Conflicts', 'stat-red'],
+    ];
+    $('#stats').innerHTML = stats.map(([filter, value, label, tone]) =>
+      `<button type="button" class="card stat ${tone}" data-filter="${filter}" data-key="stat-${filter}"><strong class="num">${value}</strong><span>${label}</span></button>`).join('');
+  }
   $('#filters').innerHTML = `<button type="button" class="filter filter-toggle" id="filters-toggle" aria-expanded="${view.panelOpen}" aria-controls="filter-panel">${icon('gear')}Filters${chips().length ? `<span class="badge" aria-hidden="true">${chips().length}</span><span class="sr-only">, ${chips().length} on</span>` : ''}</button>`;
 
   syncDistances();
   const shown = Filters.filterGames(view.games, view.f, view.distances);
   renderActive(shown.length);
-  const days = [...new Set(shown.map((g) => g.date))];
+  // Past games read newest first; everything else reads soonest first.
+  const ordered = !ASSIGN && view.f.when === 'past' ? [...shown].reverse() : shown;
+  shownGames = ordered;
+  const days = [...new Set(ordered.map((g) => g.date))];
   view.allDays = chooseDay(shown);
-  if (view.mode !== 'grid' && $('#grid-nav')) $('#grid-nav').hidden = true;
+  if (!ASSIGN) syncToolbar(shown);
+  if (!(view.mode === 'grid' && days.length) && $('#grid-nav')) $('#grid-nav').hidden = true;
+  const scroller = $('.grid-scroll');
+  const scrolled = scroller ? [scroller.scrollLeft, scroller.scrollTop, view.gridDay] : null;
   $('#games').innerHTML = days.length && view.mode === 'grid' ? gridHtml(shown)
+    : days.length && view.mode === 'sheet' ? sheetHtml(ordered)
     : days.length
     ? days.map((date) => {
-      const list = shown.filter((g) => g.date === date);
+      const list = ordered.filter((g) => g.date === date);
       return `<section class="stack"><div class="day-heading"><h2>${longDay(date)}</h2><span class="caption">${list.length} ${list.length === 1 ? 'game' : 'games'}</span></div>${list.map(gameHtml).join('')}</section>`;
     }).join('')
     : view.games.length
-      ? '<div class="card empty"><h2>No games match</h2><p class="muted">Try another search or filter.</p><button type="button" class="btn btn-primary" data-clear>Show all games</button></div>'
+      ? '<div class="card empty"><h2>No games match</h2><p class="muted">Try another search, date or filter.</p><button type="button" class="btn btn-primary" data-clear>Show all games</button></div>'
       : '<div class="card empty"><h2>No games yet</h2><p class="muted">Add your first game to start assigning referees.</p><button type="button" class="btn btn-cta" data-new-game>Add your first game</button></div>';
+  const kept = scrolled && $('.grid-scroll');
+  if (kept && scrolled[2] === view.gridDay) { kept.scrollLeft = scrolled[0]; kept.scrollTop = scrolled[1]; }
   $('#result-count').textContent = `${shown.length} ${shown.length === 1 ? 'game' : 'games'} shown`;
+  if (!ASSIGN) applySelection();
   if (ASSIGN) {
     drawBoltPanel();
     if (view.gridDay && view.boltDay !== view.gridDay) boltRefresh();
@@ -324,6 +508,8 @@ function openGameForm(game = null) {
       ${field('arriveEarly', 'Arrive early, in minutes (optional)', 'number', 'min="0" max="120" step="5" inputmode="numeric" aria-describedby="early-help"', v.arriveEarly)}
       <p class="caption" id="early-help">Leave blank to use the number on your Settings page${v.earlyMin === undefined ? '' : ` (now ${v.earlyMin} min)`}.</p>
       ${field('miles', 'Miles from the club (optional)', 'number', 'min="0" max="1000" step="1" inputmode="numeric"', v.miles)}
+      ${game ? `<label class="check"><input type="checkbox" name="cancelled"${v.cancelled ? ' checked' : ''}> This game is cancelled</label>
+      <p class="caption">It stays on the schedule, marked cancelled, and cannot be offered. Referees already on it are not emailed yet, so tell them yourself.</p>` : ''}
       <p class="error" id="form-error" role="alert"></p>
       <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="submit" class="btn btn-cta btn-block">${game ? 'Save changes' : 'Add game'}</button></div>
       ${game ? `<button type="button" class="btn btn-secondary" id="delete-game">Delete this game</button>` : ''}
@@ -343,6 +529,7 @@ function openGameForm(game = null) {
     const value = Object.fromEntries(new FormData(event.target));
     const [h, m] = value.time.split(':').map(Number);
     const payload = { home: value.home, away: value.away, date: value.date, start: h * 60 + m, level: value.level, venue: value.venue, field: value.field,
+      cancelled: value.cancelled === 'on',
       division: value.division, arriveEarly: value.arriveEarly === '' ? null : Number(value.arriveEarly), miles: value.miles === '' ? null : Number(value.miles), presetId: value.presetId === '' || value.presetId === undefined ? null : Number(value.presetId) };
     await busy($('[type=submit]', sheet), async () => {
       try {
@@ -557,22 +744,24 @@ function syncDistances() {
   }).catch(fail);
 }
 
+// On the Games page the dates already show on their own button, so they are not repeated as chips.
 const chips = () => Filters.activeGameFilters(view.f, {
   nearName: (id) => (view.referees.find((r) => String(r.id) === String(id)) || { name: id }).name,
   refereeName: (id) => (view.games.flatMap((g) => g.slots).find((s) => s.ref && String(s.ref.id) === String(id)) || { ref: { name: id } }).ref.name,
-});
+}).filter((c) => ASSIGN || (c.key !== 'dateFrom' && c.key !== 'dateTo'));
 
 // The chips above the list: what is filtered, how many games match, and a button to remove each filter.
 function renderActive(shownCount) {
   const list = chips();
-  $('#active-filters').innerHTML = `<span class="caption" role="status">Showing ${shownCount} of ${view.games.length} ${view.games.length === 1 ? 'game' : 'games'}</span>`
+  const narrowed = list.length || view.f.status !== 'all' || view.f.query;
+  $('#active-filters').innerHTML = (ASSIGN || narrowed ? `<span class="caption" role="status">Showing ${shownCount} of ${view.games.length} ${view.games.length === 1 ? 'game' : 'games'}</span>` : '')
     + list.map((c) => `<button type="button" class="chip-remove" data-remove-key="${esc(c.key)}" data-remove-value="${esc(c.value)}" aria-label="Remove filter: ${esc(c.label)}">${esc(c.label)}${icon('close')}</button>`).join('')
     + (view.f.nearRef && view.distances && view.nearSpot !== 'ok' ? `<span class="caption error">${esc((view.referees.find((r) => String(r.id) === String(view.f.nearRef)) || { name: 'That referee' }).name)}'s address is not on the map yet, so no game can be measured. Add it on the Referees page.</span>` : '')
-    + (list.length || view.f.status !== 'all' || view.f.query ? '<button type="button" class="btn btn-ghost" data-clear-filters>Clear all filters</button>' : '');
+    + (narrowed ? '<button type="button" class="btn btn-ghost" data-clear-filters>Clear all filters</button>' : '');
 }
 
 function clearFilters() {
-  view.f = Filters.newGameFilters();
+  view.f = freshFilters();
   $('#search').value = '';
   renderPanel();
   render();
@@ -592,9 +781,9 @@ function renderPanel() {
     <div class="filter-head"><h2>Filters</h2><button type="button" class="btn btn-ghost" data-clear-filters>Clear all</button><button type="button" class="btn btn-primary" data-close-filters>Done</button></div>
     <div class="filter-groups">
       ${pills({ name: 'status', legend: 'Status', options: FILTERS, value: f.status })}
-      <div class="filter-group"><strong>Date</strong>
+      ${ASSIGN ? `<div class="filter-group"><strong>Date</strong>
         <div class="quick-row"><button type="button" class="bubble" data-quick="today">Today</button><button type="button" class="bubble" data-quick="weekend">This weekend</button><button type="button" class="bubble" data-quick="week">Next 7 days</button></div>
-        <div class="two">${field('dateFrom', 'From', 'date', f.dateFrom)}${field('dateTo', 'To', 'date', f.dateTo)}</div></div>
+        <div class="two">${field('dateFrom', 'From', 'date', f.dateFrom)}${field('dateTo', 'To', 'date', f.dateTo)}</div></div>` : ''}
       <div class="filter-group"><strong>Start time</strong><div class="two">${field('timeFrom', 'After', 'time', f.timeFrom)}${field('timeTo', 'Before', 'time', f.timeTo)}</div></div>
       ${pillSearch({ name: 'venues', legend: 'Location', placeholder: 'Search venues', values: f.venues, options: venues.map((v) => [v, v]) })}
       ${pillChecks({ name: 'ages', legend: 'Age', values: f.ages, options: ages.map((a) => [a === null ? 'none' : a, a === null ? 'No age' : `U${a}`]) })}
@@ -620,8 +809,9 @@ function readPanel() {
   if (!form) return;
   const many = (name) => [...form.querySelectorAll(`input[name="${name}"]:checked`)].map((i) => i.value);
   const one = (name, fallback) => (form.querySelector(`input[name="${name}"]:checked`) || { value: fallback }).value;
+  if (form.elements.dateFrom) Object.assign(view.f, { dateFrom: form.elements.dateFrom.value, dateTo: form.elements.dateTo.value });
   Object.assign(view.f, {
-    dateFrom: form.elements.dateFrom.value, dateTo: form.elements.dateTo.value, timeFrom: form.elements.timeFrom.value, timeTo: form.elements.timeTo.value,
+    timeFrom: form.elements.timeFrom.value, timeTo: form.elements.timeTo.value,
     status: one('status', 'all'), maxMiles: form.elements.maxMiles.value, venues: many('venues'), ages: many('ages'), genders: many('genders'), tiers: many('tiers'),
     staffing: many('staffing'), referee: one('referee', ''), nearRef: one('nearRef', ''),
   });
@@ -629,24 +819,12 @@ function readPanel() {
 
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-// The quick buttons for dates. They fill in the boxes; the menu stays open.
-function applyQuick(kind) {
-  const today = new Date();
-  const set = {
-    today: { dateFrom: isoDay(today), dateTo: isoDay(today) },
-    week: { dateFrom: isoDay(today), dateTo: isoDay(addDays(today, 6)) },
-    weekend: today.getDay() === 0 ? { dateFrom: isoDay(today), dateTo: isoDay(today) }
-      : { dateFrom: isoDay(addDays(today, today.getDay() === 6 ? 0 : 6 - today.getDay())), dateTo: isoDay(addDays(today, today.getDay() === 6 ? 1 : 7 - today.getDay())) },
-  }[kind];
-  const form = $('#filter-form');
-  Object.entries(set).forEach(([name, value]) => { form.elements[name].value = value; });
-  readPanel();
-  ddRefreshAll(form);
-  render();
-}
+// The quick buttons for dates (in the date picker, and in the Assign page's filter menu).
+const applyQuick = (kind) => setDates(...quickRange(kind));
 
 const toggleFocus = () => { const t = $('#filters-toggle'); if (t) t.focus(); };
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && view.dateOpen && !document.querySelector('dialog[open]')) { closeDate(); $('#date-button').focus(); return; }
   if (event.key === 'Escape' && view.panelOpen && !document.querySelector('dialog[open]')) { closePanel(); toggleFocus(); }
 });
 
@@ -666,18 +844,55 @@ function main() {
     $('#bolt-panel').addEventListener('change', (event) => { if (event.target.id === 'bolt-day') { view.gridDay = event.target.value; render(); } });
     $('#bolt-panel').addEventListener('input', (event) => { if (event.target.id === 'bolt-search') { view.boltQuery = event.target.value; drawBoltList(); } });
     // The day buttons and the day list sit above the grid, outside <main>'s list, so they are wired here.
-    $('#grid-nav').addEventListener('click', (event) => {
-      const step = event.target.closest('[data-grid-step]');
-      if (!step) return;
-      const days = [...new Set(Filters.filterGames(view.games, view.f, view.distances).map((g) => g.date))].sort();
-      view.gridDay = days[Math.max(0, Math.min(days.length - 1, days.indexOf(view.gridDay) + Number(step.dataset.gridStep)))];
-      render();
-      focusKey('mode-grid');
-    });
-    $('#grid-nav').addEventListener('change', (event) => { if (event.target.id === 'grid-day') { view.gridDay = event.target.value; render(); } });
   }
+  // The day buttons and the day list above the calendar (both pages).
+  $('#grid-nav').addEventListener('click', (event) => {
+    const step = event.target.closest('[data-grid-step]');
+    if (!step) return;
+    const days = [...new Set(Filters.filterGames(view.games, view.f, view.distances).map((g) => g.date))].sort();
+    view.gridDay = days[Math.max(0, Math.min(days.length - 1, days.indexOf(view.gridDay) + Number(step.dataset.gridStep)))];
+    render();
+    focusKey('mode-grid');
+  });
+  $('#grid-nav').addEventListener('change', (event) => {
+    if (event.target.id === 'grid-day') { view.gridDay = event.target.value; render(); }
+    if (event.target.id === 'hide-empty') { view.hideEmpty = event.target.checked; render(); const box = $('#hide-empty'); if (box) box.focus(); }
+  });
   if ($('#suggest')) $('#suggest').addEventListener('click', openSuggest);
+  if (!ASSIGN) {
+    $('#download').addEventListener('click', () => (shownGames.length ? downloadGames(shownGames) : toast('There are no games shown to download.')));
+    $('#select-all').addEventListener('click', toggleSelectAll);
+    $('#date-button').addEventListener('click', () => (view.dateOpen ? closeDate() : openDate()));
+    $('#date-pop').addEventListener('click', (event) => {
+      event.stopPropagation(); // the picker redraws itself, which would otherwise look like a click outside it
+      const day = event.target.closest('[data-cal-day]');
+      const month = event.target.closest('[data-cal-month]');
+      const quick = event.target.closest('[data-quick]');
+      if (day) pickDay(day.dataset.calDay);
+      else if (month) {
+        const [y, m] = view.month.split('-').map(Number);
+        const next = new Date(y, m - 1 + Number(month.dataset.calMonth), 1);
+        view.month = `${next.getFullYear()}-${pad2(next.getMonth() + 1)}`;
+        drawDate();
+        const again = $(`[data-cal-month="${month.dataset.calMonth}"]`, $('#date-pop'));
+        if (again) again.focus();
+      } else if (quick) { applyQuick(quick.dataset.quick); drawDate(); }
+      else if (event.target.closest('[data-date-done]')) { closeDate(); $('#date-button').focus(); }
+    });
+    $('#select-bar').addEventListener('click', (event) => {
+      if (event.target.closest('[data-bar-clear]')) { view.selected.clear(); applySelection(); }
+      else if (event.target.closest('[data-bar-download]')) downloadGames(view.games.filter((g) => view.selected.has(g.id)));
+      else if (event.target.closest('[data-bar-edit]') && view.selected.size === 1) openGameForm(view.games.find((g) => view.selected.has(g.id)));
+    });
+    document.addEventListener('click', (event) => { if (view.dateOpen && !event.target.closest('.date-wrap')) closeDate(); });
+  }
   $('main').addEventListener('click', (event) => {
+    const when = event.target.closest('[data-when]');
+    const state = event.target.closest('[data-state]');
+    const select = event.target.closest('[data-select]');
+    if (select) { toggleSelect(Number(select.dataset.select)); return; }
+    if (when) { view.f.when = when.dataset.when; render(); return; }
+    if (state) { view.f.state = state.dataset.state; render(); return; }
     const filter = event.target.closest('[data-filter]');
     const boltRef = event.target.closest('[data-bolt-ref]');
     const boltOfferButton = event.target.closest('[data-bolt-offer]');
@@ -695,7 +910,7 @@ function main() {
     if (toggle) { if (view.panelOpen) closePanel(); else openPanel(); return; }
     if (event.target.closest('[data-close-filters]')) { closePanel(); toggleFocus(); return; }
     if (view.panelOpen && !event.target.closest('#filter-panel')) closePanel(); // a click anywhere else closes the menu
-    if (quick) { applyQuick(quick.dataset.quick); return; }
+    if (quick && !quick.closest('#date-pop')) { applyQuick(quick.dataset.quick); return; }
     if (remove) { view.f = Filters.withoutGameFilter(view.f, remove.dataset.removeKey, remove.dataset.removeValue); renderPanel(); render(); return; }
     if (event.target.closest('[data-clear-filters]')) { clearFilters(); return; }
     const person = event.target.closest('[data-ref]');

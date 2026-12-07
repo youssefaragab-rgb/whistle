@@ -18,7 +18,7 @@
   }
 
   /* ---------- games (assignor) ---------- */
-  const newGameFilters = () => ({ status: 'all', query: '', dateFrom: '', dateTo: '', timeFrom: '', timeTo: '', venues: [], ages: [], genders: [], tiers: [],
+  const newGameFilters = () => ({ when: '', state: 'all', status: 'all', query: '', dateFrom: '', dateTo: '', timeFrom: '', timeTo: '', venues: [], ages: [], genders: [], tiers: [],
     staffing: [], referee: '', maxMiles: '', nearRef: '' });
 
   // Staffing choices. A game matches when it fits ANY of the ticked ones.
@@ -35,14 +35,29 @@
   // A slot counts as a conflict when the server found a clash; otherwise by its own status.
   const slotMatches = (slot, status) => (status === 'conflict' ? Boolean(slot.conflict) : slot.status === status);
 
+  // `when`: 'future' keeps games that have not started yet (today's later games included), 'past' keeps games whose start time has passed.
+  // `state`: 'assigned' = every slot has someone on it, 'missing' = at least one slot is still open, 'cancelled' = cancelled games.
+  // Cancelled games are neither assigned nor missing. `now` is { date: 'YYYY-MM-DD', minutes } and defaults to this moment.
+  function localNow() { const d = new Date(); return { date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, minutes: d.getHours() * 60 + d.getMinutes() }; }
+  function matchesState(game, state) {
+    if (state === 'cancelled') return Boolean(game.cancelled);
+    if (state === 'assigned') return !game.cancelled && game.slots.every((s) => s.status !== 'open');
+    if (state === 'missing') return !game.cancelled && game.slots.some((s) => s.status === 'open');
+    return true;
+  }
+  const hasStarted = (game, now) => game.date < now.date || (game.date === now.date && game.start < now.minutes);
+
   // `distances` (optional) maps a venue name in lower case to the miles from the chosen referee's home (see nearRef).
-  function filterGames(games, f, distances = null) {
+  function filterGames(games, f, distances = null, now = localNow()) {
     const query = (f.query || '').trim().toLowerCase();
     const from = minutes(f.timeFrom);
     const to = minutes(f.timeTo);
     const maxMiles = f.maxMiles === '' || f.maxMiles === null || f.maxMiles === undefined ? null : Number(f.maxMiles);
     return games.filter((game) => {
       const traits = gameTraits(game);
+      if (f.when === 'future' && hasStarted(game, now)) return false;
+      if (f.when === 'past' && !hasStarted(game, now)) return false;
+      if (f.state && f.state !== 'all' && !matchesState(game, f.state)) return false;
       if (f.status && f.status !== 'all' && !game.slots.some((s) => slotMatches(s, f.status))) return false;
       if (query && !text(game.home, game.away, game.venue, game.field, game.level, game.preset && game.preset.name, ...game.slots.map((s) => s.ref && s.ref.name)).includes(query)) return false;
       if (f.dateFrom && game.date < f.dateFrom) return false;
@@ -206,7 +221,7 @@
     return q ? list.filter((item) => String(item[field]).toLowerCase().includes(q)) : list;
   };
 
-  const api = { nextSort, sortReferees, minutes, gameTraits, newGameFilters, filterGames, activeGameFilters, withoutGameFilter, newRefereeFilters, filterReferees,
+  const api = { localNow, matchesState, nextSort, sortReferees, minutes, gameTraits, newGameFilters, filterGames, activeGameFilters, withoutGameFilter, newRefereeFilters, filterReferees,
     newCandidateFilters, filterCandidates, newPickFilters, filterPicks, newUpcomingFilters, filterUpcoming, filterImportRows, newMineFilters, filterMine, filterByName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Filters = api;

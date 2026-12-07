@@ -1576,6 +1576,26 @@ test('a game can carry the league it is played in, and it is optional', async ()
   await w.close();
 });
 
+test('a game can be cancelled: it stays listed, but nobody can be offered it, and it stops counting as open work', async () => {
+  const w = await world();
+  const g = w.game;
+  const body = { home: g.home, away: g.away, date: g.date, start: g.start, level: g.level, venue: g.venue, field: g.field };
+  assert.equal((await w.boss.get('/api/games')).data.games[0].cancelled, false);
+  const before = (await w.boss.get('/api/summary')).data.openSlots;
+  const saved = await w.boss.put(`/api/games/${g.id}`, { ...body, cancelled: true });
+  assert.equal(saved.data.game.cancelled, true);
+  assert.equal((await w.boss.get('/api/summary')).data.openSlots, before - 3, 'its open slots are not counted');
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex })).status, 409);
+  assert.equal((await w.boss.put(`/api/games/${g.id}`, { ...body, cancelled: false })).data.game.cancelled, false);
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex })).status, 200);
+  // another league's assignor cannot cancel it
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss9@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss9 = await w.login('boss9@example.com');
+  assert.equal((await boss9.put(`/api/games/${g.id}`, { ...body, cancelled: true })).status, 404);
+  await w.close();
+});
+
 test('Bolt: a referee\'s open slots for a day say what they can take, and only this league\'s assignor can ask', async () => {
   const w = await world();
   const ace = await rated(w, 'ace@example.com', 'Ace Top', 100);
