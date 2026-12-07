@@ -523,3 +523,34 @@ dialog.map-choice::backdrop { background: color-mix(in srgb, var(--nav) 55%, tra
 /* A day in one club's calendar that is only inherited from the all-clubs calendar. */
 .day-inherited { opacity: .6; }
 .day-inherited .date::after { content: ' (all clubs)'; font-weight: 500; font-size: 11px; }
+
+/* ---------- Calendar, tight: narrow columns, short hours, small game boxes (Games and Assign) ---------- */
+.grid { justify-content: start; }
+.grid-scroll { max-height: 92vh; }
+.grid-corner, .grid-colhead { min-height: 34px; padding: 2px 6px; font-size: 12px; line-height: 15px; }
+.grid-colhead strong, .grid-colhead .caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grid-colhead .caption { font-size: 11px; line-height: 14px; }
+.grid-hour { padding: 2px 4px; font-size: 13px; line-height: 16px; }
+.gcard { left: 2px; right: 2px; gap: 1px; padding: 2px 3px; }
+.gcard-head { gap: 4px; font-size: 11px; line-height: 14px; }
+.gcard-head .btn-icon, .gcard-head .selbtn { min-width: 16px; min-height: 16px; }
+.gcard-head .btn-icon .icon { width: 13px; height: 13px; }
+.gcard-head .selbox { width: 13px; height: 13px; border-width: 1.5px; border-radius: 3px; }
+.gcard-head .selbox .icon { width: 10px; height: 10px; }
+.gcard-body { grid-template-columns: minmax(0, 1fr) 46px; gap: 3px; }
+.gslots { gap: 1px; }
+.gslot { gap: 4px; min-height: 17px; max-height: 24px; padding: 0 3px; border-radius: 4px; }
+.gslot .slot-role { width: 22px; font-size: 10px; }
+.gslot .slot-name { font-size: 11px; line-height: 14px; }
+.gslot-who { flex-direction: row; align-items: center; justify-content: space-between; gap: 2px; }
+.gslot .chip { flex: none; gap: 0; padding: 0 2px; font-size: 0; line-height: 14px; }
+.gslot .chip .icon { width: 11px; height: 11px; }
+.gslot .btn-assign { min-height: 15px; height: 15px; margin-left: auto; padding: 0 7px; font-size: 10px; line-height: 15px; }
+.gslot-tag + .btn-assign, .gslot-meta + .btn-assign { margin-left: 4px; }
+.gslot-can, .gslot-why, .gslot-tag, .gslot-meta { font-size: 10px; }
+.ginfo { gap: 2px; padding-left: 3px; justify-content: center; }
+.ginfo dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; line-height: 14px; }
+.ginfo > div + div { padding-top: 2px; }
+
+/* The owner's default scale on computer screens: what a browser shows at 80% zoom. Phones and small windows stay full size. */
+@media (min-width: 1100px) { html { zoom: .8; } }

@@ -55,7 +55,7 @@ function gameHtml(game) {
 
 /* ---------- grid view: one day, a column for every field, a calendar of hours down the side ---------- */
 // The calendar always shows 7:00 AM to 10:00 PM, hour by hour, and grows if a game falls outside that. A game is as tall as it is long.
-const HOUR_PX = 130;
+const HOUR_PX = 76;
 const GRID_FROM = 7;
 const GRID_TO = 22;
 const gridSlot = (s, game) => {
@@ -102,7 +102,7 @@ const gridGame = (game, base) => {
       <button type="button" class="btn btn-ghost btn-icon" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}</button></div>
     <div class="gcard-body">
       <ul class="gslots" aria-label="Referees">${game.slots.map((s) => gridSlot(s, game)).join('')}</ul>
-      <dl class="ginfo"><div><dt>Age</dt><dd>${esc(age)}</dd></div><div><dt>Level</dt><dd>${esc(level)}</dd></div></dl>
+      <dl class="ginfo"><div><dt class="sr-only">Age</dt><dd>${esc(age)}</dd></div>${level === '—' ? '' : `<div><dt class="sr-only">Level</dt><dd title="${esc(level)}">${esc(level)}</dd></div>`}</dl>
     </div></article>`;
 };
 // Every park in the league (the parks list plus any park named on a game), each with every field a game has used there.
@@ -137,7 +137,7 @@ function gridHtml(shown) {
   const hours = Array.from({ length: last - first }, (_, i) => first + i);
   const hourName = (h) => `${((h + 11) % 12) + 1} ${h < 12 ? 'AM' : 'PM'}`;
   const open = day.flatMap((g) => g.slots).filter((s) => s.status === 'open').length;
-  const head = columns.map(([key, c]) => `<div class="grid-colhead${used.has(key) ? '' : ' is-empty'}"><strong>${esc(c.venue)}</strong><span class="caption">${esc(c.field || 'No field')}</span></div>`).join('');
+  const head = columns.map(([key, c]) => `<div class="grid-colhead${used.has(key) ? '' : ' is-empty'}"><strong>${esc(c.venue)}</strong><span class="caption">${c.field ? esc(c.field) : '&nbsp;'}</span></div>`).join('');
   const cols = columns.map(([key, c]) => `<div class="grid-col" role="group" aria-label="${esc(`${c.venue}, ${c.field || 'no field'}`)}">${day.filter((g) => `${g.venue.toLowerCase()}|${g.field}` === key).map((g) => gridGame(g, first)).join('')}</div>`).join('');
   const banner = !view.bolt ? '' : view.bolt.live
     ? `<div class="bolt-banner is-live" role="status">${icon('bolt')}<div class="grow"><strong>Batch assign is live for ${esc(view.bolt.ref.name)}</strong><span class="caption">Click Offer on each spot you want them in. Lighter buttons are stretch picks.</span></div>
@@ -146,7 +146,7 @@ function gridHtml(shown) {
       <button type="button" class="btn btn-primary" data-bolt-live>Go live</button><button type="button" class="btn btn-secondary" data-bolt-done>Done</button></div>`;
   return `<section class="stack"><div class="day-heading"><h2>${longDay(view.gridDay)}</h2><span class="caption">${day.length} ${day.length === 1 ? 'game' : 'games'} · ${open} open ${open === 1 ? 'slot' : 'slots'}</span></div>${banner}
     <div class="grid-scroll" tabindex="0" role="region" aria-label="Calendar for ${esc(longDay(view.gridDay))}, one column per field, hour by hour">
-      <div class="grid" style="--cols:${columns.length};--hour:${HOUR_PX}px;--hours:${hours.length}"><div class="grid-corner">Time</div>${head}
+      <div class="grid" style="--hour:${HOUR_PX}px;--hours:${hours.length};grid-template-columns:48px ${columns.map(([key]) => (used.has(key) ? 'minmax(208px, 232px)' : '104px')).join(' ')}"><div class="grid-corner">Time</div>${head}
         <div class="grid-times" aria-hidden="true">${hours.map((h) => `<div class="grid-hour num">${hourName(h)}</div>`).join('')}</div>${cols}</div></div></section>`;
 }
 
@@ -892,7 +892,7 @@ function main() {
     const select = event.target.closest('[data-select]');
     if (select) { toggleSelect(Number(select.dataset.select)); return; }
     if (when) { view.f.when = when.dataset.when; render(); return; }
-    if (state) { view.f.state = state.dataset.state; render(); return; }
+    if (state) { view.f.state = view.f.state === state.dataset.state ? 'all' : state.dataset.state; render(); return; } // click the lit one again to show everything
     const filter = event.target.closest('[data-filter]');
     const boltRef = event.target.closest('[data-bolt-ref]');
     const boltOfferButton = event.target.closest('[data-bolt-offer]');
