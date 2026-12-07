@@ -265,7 +265,7 @@ button.stat:hover { box-shadow: var(--shadow-sheet); }
 .game.is-selected, .gcard.is-selected { outline: 2px solid var(--brand); outline-offset: -2px; }
 tbody tr.is-selected { background: var(--brand-tint); }
 .tag-cancelled { font: 700 11px/16px var(--font-sans); color: var(--danger); }
-.game.is-cancelled, .gcard.is-cancelled { border-style: dashed; }
+.game.is-cancelled, .gcard.is-cancelled, .offer.is-off { border-style: dashed; }
 .grid-colhead.is-empty strong { color: var(--ink-muted); }
 .select-bar { position: fixed; z-index: 35; top: 72px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2); width: max-content; max-width: calc(100% - 24px); padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4); border-radius: var(--radius-md); background: var(--nav); color: var(--on-nav); box-shadow: var(--shadow-sheet); }
 .select-bar[hidden] { display: none; }

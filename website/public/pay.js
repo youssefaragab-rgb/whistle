@@ -2,7 +2,7 @@
 // the fees for games the referee has confirmed. The filters above change the list and the totals.
 async function main() {
   const { games, clubs } = await api.get('/api/my/games');
-  const all = games.filter((g) => g.slots[0].status === 'confirmed').sort(byTime).map((game) => ({ game, slot: game.slots[0] }));
+  const all = games.filter((g) => g.slots[0].status === 'confirmed' && !g.cancelled).sort(byTime).map((game) => ({ game, slot: game.slots[0] }));
 
   const draw = (f) => {
     const rows = Filters.filterMine(all, f);

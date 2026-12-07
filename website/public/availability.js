@@ -25,7 +25,7 @@ async function load() {
   days = Object.fromEntries(availability.days.map((d) => [d.date, d]));
   base = Object.fromEntries(availability.base.map((d) => [d.date, d]));
   clubs = availability.clubs;
-  confirmed = mine.games.filter((g) => g.slots[0].status === 'confirmed');
+  confirmed = mine.games.filter((g) => g.slots[0].status === 'confirmed' && !g.cancelled);
   renderScope();
   render();
 }

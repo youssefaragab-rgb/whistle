@@ -3,13 +3,17 @@ let mine = []; // { game, slot } for each game this referee has an offer or conf
 // Directions open a choice of Google Maps or Apple Maps, using the park's street address when it is known.
 const mapTarget = (game) => game.venueAddress || game.venue;
 
+let cancelled = []; // upcoming games of theirs that were cancelled
 let multiClub = false; // true when this referee works for more than one club, so each game says which
 const where = (game) => [place(game), multiClub ? game.club : ''].filter(Boolean).join(' · ');
 
 async function load() {
   const { games, clubs } = await api.get('/api/my/games');
   multiClub = clubs.length > 1;
-  mine = games.map((game) => ({ game, slot: game.slots[0] })).sort((a, b) => byTime(a.game, b.game));
+  const all = games.map((game) => ({ game, slot: game.slots[0] })).sort((a, b) => byTime(a.game, b.game));
+  mine = all.filter((x) => !x.game.cancelled);
+  const today = Filters.localNow().date;
+  cancelled = all.filter((x) => x.game.cancelled && x.game.date >= today);
   render();
 }
 
@@ -41,6 +45,10 @@ function render() {
 
   $('#later').innerHTML = confirmed.length > 1
     ? `<h2>Also confirmed</h2>${confirmed.slice(1).map(({ game, slot: s }) => `<div class="card offer"><div class="offer-top"><div><h3>${dayText(game.date)}, ${clock(game.start)}</h3><div>${esc(teams(game))}</div><div class="caption">${s.role} · ${esc(where(game))}</div></div>${chip(s.conflict ? 'conflict' : 'confirmed')}</div></div>`).join('')}`
+    : '';
+
+  $('#cancelled').innerHTML = cancelled.length
+    ? `<h2>Cancelled</h2>${cancelled.map(({ game, slot: s }) => `<div class="card offer is-off"><div class="offer-top"><div><h3>${dayText(game.date)}, ${clock(game.start)}</h3><div>${esc(teams(game))}</div><div class="caption">${s.role} · ${esc(where(game))}</div></div><span class="tag-cancelled">Cancelled</span></div></div>`).join('')}`
     : '';
 
   $('#offer-count').textContent = allOffers;

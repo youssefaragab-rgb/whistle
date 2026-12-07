@@ -1596,6 +1596,42 @@ test('a game can be cancelled: it stays listed, but nobody can be offered it, an
   await w.close();
 });
 
+test('cancelling a game emails its referees, closes their offers, and putting it back on tells them again', async () => {
+  const w = await world();
+  const g = w.game;
+  const body = { home: g.home, away: g.away, date: g.date, start: g.start, level: g.level, venue: g.venue, field: g.field };
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex })).status, 200);
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(1).id}/offer`, { userId: w.people.dana })).status, 200);
+  await tick();
+  const token = offerToken(mailTo(w, 'alex@example.com')[0]);
+  const alex = await w.login('alex@example.com');
+  w.sent.length = 0;
+
+  await w.boss.put(`/api/games/${g.id}`, { ...body, cancelled: true });
+  await tick();
+  assert.deepEqual(w.sent.map((m) => m.to).sort(), ['alex@example.com', 'dana@example.com']);
+  assert.match(w.sent[0].subject, /^Cancelled: Surf vs Legacy/);
+  assert.equal((await alex.get('/api/my/games')).data.games[0].cancelled, true);
+  assert.equal((await alex.get('/api/summary')).data.offers, 0, 'nothing to answer');
+  assert.equal((await alex.post(`/api/slots/${w.slot(0).id}/respond`, { answer: 'accept' })).status, 409);
+  assert.equal((await api(browser(w.base)).get(`/api/offer-links/${token}`)).status, 409, 'the email link says it is cancelled');
+
+  w.sent.length = 0;
+  await w.boss.put(`/api/games/${g.id}`, { ...body, start: g.start + 30, cancelled: true });
+  await tick();
+  assert.equal(w.sent.length, 0, 'editing a game that stays cancelled emails nobody');
+
+  await w.boss.put(`/api/games/${g.id}`, { ...body, cancelled: false });
+  await tick();
+  assert.equal(w.sent.length, 2);
+  assert.match(w.sent[0].subject, /^Back on:/);
+  assert.equal((await alex.post(`/api/slots/${w.slot(0).id}/respond`, { answer: 'accept' })).status, 200);
+
+  await w.boss.put(`/api/games/${g.id}`, { ...body, cancelled: true });
+  assert.equal((await w.boss.del(`/api/games/${g.id}`)).status, 200, 'a cancelled game can be deleted: its referees were told');
+  await w.close();
+});
+
 test('Bolt: a referee\'s open slots for a day say what they can take, and only this league\'s assignor can ask', async () => {
   const w = await world();
   const ace = await rated(w, 'ace@example.com', 'Ace Top', 100);

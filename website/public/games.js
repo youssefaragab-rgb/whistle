@@ -509,7 +509,7 @@ function openGameForm(game = null) {
       <p class="caption" id="early-help">Leave blank to use the number on your Settings page${v.earlyMin === undefined ? '' : ` (now ${v.earlyMin} min)`}.</p>
       ${field('miles', 'Miles from the club (optional)', 'number', 'min="0" max="1000" step="1" inputmode="numeric"', v.miles)}
       ${game ? `<label class="check"><input type="checkbox" name="cancelled"${v.cancelled ? ' checked' : ''}> This game is cancelled</label>
-      <p class="caption">It stays on the schedule, marked cancelled, and cannot be offered. Referees already on it are not emailed yet, so tell them yourself.</p>` : ''}
+      <p class="caption">It stays on the schedule, marked cancelled, and cannot be offered. Referees already on it are emailed, and again if you put it back on.</p>` : ''}
       <p class="error" id="form-error" role="alert"></p>
       <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="submit" class="btn btn-cta btn-block">${game ? 'Save changes' : 'Add game'}</button></div>
       ${game ? `<button type="button" class="btn btn-secondary" id="delete-game">Delete this game</button>` : ''}

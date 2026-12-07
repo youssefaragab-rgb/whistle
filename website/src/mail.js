@@ -104,6 +104,24 @@ function gameChangedEmail({ name, assignorName, leagueName, before, after, role,
   };
 }
 
+// Sent to everyone offered or confirmed on a game when the assignor cancels it.
+function cancelledEmail({ name, assignorName, leagueName, game, role, status }) {
+  return {
+    subject: `Cancelled: ${oneLine(game.home)} vs ${oneLine(game.away)}, ${dayLong(game.date)}`,
+    text: `Hi ${oneLine(name)},\n\n${oneLine(assignorName)} (${oneLine(leagueName)}) cancelled a game you ${status === 'offered' ? 'were offered' : 'were confirmed for'} (${role}). Do not go.\n\n`
+      + `${gameLines(game)}\n\n${status === 'offered' ? 'There is nothing to answer.' : 'Contact your assignor if you have questions.'}\n`,
+  };
+}
+
+// Sent when a cancelled game is put back on.
+function restoredEmail({ name, assignorName, leagueName, game, role, status, link }) {
+  return {
+    subject: `Back on: ${oneLine(game.home)} vs ${oneLine(game.away)}, ${dayLong(game.date)}`,
+    text: `Hi ${oneLine(name)},\n\n${oneLine(assignorName)} (${oneLine(leagueName)}) put this cancelled game back on. You are still ${status === 'offered' ? 'offered it' : 'confirmed for it'} (${role}).\n\n`
+      + `${gameLines(game)}\n\n${status === 'offered' ? 'Sign in to accept or decline:' : 'If you can no longer make it, contact your assignor. Sign in to Whistle:'}\n${link}\n`,
+  };
+}
+
 // Sent when an assignor undoes taking a referee off a game, so the earlier email is cleared up.
 function stillAssignedEmail({ name, assignorName, leagueName, game, role, link }) {
   return {
@@ -113,4 +131,4 @@ function stillAssignedEmail({ name, assignorName, leagueName, game, role, link }
   };
 }
 
-module.exports = { createMailer, inviteEmail, offerEmail, resetEmail, unassignedEmail, gameChangedEmail, stillAssignedEmail };
+module.exports = { createMailer, inviteEmail, offerEmail, resetEmail, unassignedEmail, gameChangedEmail, stillAssignedEmail, cancelledEmail, restoredEmail };

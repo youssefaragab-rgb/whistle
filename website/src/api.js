@@ -6,7 +6,7 @@ const schedule = require('./schedule');
 const { HttpError, sendJson, readJson } = require('./http');
 const { transaction } = require('./db');
 const { offGeocoder, milesBetween } = require('./geocode');
-const { inviteEmail, offerEmail, resetEmail, unassignedEmail, gameChangedEmail, stillAssignedEmail } = require('./mail');
+const { inviteEmail, offerEmail, resetEmail, unassignedEmail, gameChangedEmail, stillAssignedEmail, cancelledEmail, restoredEmail } = require('./mail');
 
 const INVITE_DAYS = 7;
 const OFFER_LINK_DAYS = 7;
@@ -57,7 +57,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   /* ---------- shared lookups ---------- */
   // Referees can work for several leagues. What is private to one league (rating, active, license checked) lives in `memberships`;
   // name, contact, address and license level belong to the person. `active` here means active in that league.
-  const REF_COLS = '(m.active AND u.active) AS active, u.id, u.name, u.email, u.level, u.phone, u.address, u.ussf_id, u.lat, u.lng, u.geo_address, m.rating, m.ussf_checked_at';
+  const REF_COLS = '(m.active AND u.active) AS active, u.id, u.name, u.email, u.level, u.phone, u.address, u.ussf_id, u.lat, u.lng, u.geo_address, m.rating, m.ussf_checked_at, m.league_id AS member_league';
   const REF_FROM = 'users u JOIN memberships m ON m.user_id = u.id';
   const publicUser = (user) => ({ id: user.id, name: user.name, email: user.email, role: user.role, level: user.level, league: user.league_name });
 
@@ -157,7 +157,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
         arriveEarly: game.arrive_early_min, earlyMin: game.early_min, division: game.division, cancelled: Boolean(game.cancelled),
         preset: game.preset_id ? { id: game.preset_id, name: game.preset_name } : null,
         slots: mine.filter((s) => !onlyUserId || s.user_id === onlyUserId).map((s) => {
-          const conflict = s.user_id && s.status !== 'open'
+          const conflict = s.user_id && s.status !== 'open' && !game.cancelled
             ? blockerFor(s.user_id, game, open(s.user_id)) : '';
           const fees = feesOf(game);
           return { id: s.id, role: s.role, status: s.status, fee: s.status === 'open' ? fees[s.role] : (s.fee ?? fees[s.role]), conflict,
@@ -200,7 +200,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
 
   route('GET', '/api/summary', 'any', async ({ user }) => (user.role === 'assignor'
     ? { openSlots: db.prepare(`SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE g.league_id = ? AND s.status = 'open' AND g.cancelled = 0`).get(user.league_id).n }
-    : { offers: db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status = 'offered'`).get(user.id).n }));
+    : { offers: db.prepare(`SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE s.user_id = ? AND s.status = 'offered' AND g.cancelled = 0`).get(user.id).n }));
 
   /* ---------- invitations ---------- */
   const inviteLink = (token) => `${config.baseUrl}/invite/${token}`;
@@ -361,7 +361,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   };
   const refereeView = (person) => ({
     id: person.id, name: person.name, email: person.email, level: person.level, phone: person.phone, address: person.address, spot: spotStatus(person), rating: person.rating, ussfId: person.ussf_id, ussfCheckedAt: person.ussf_checked_at, active: Boolean(person.active),
-    holds: db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE user_id = ? AND status <> 'open'`).get(person.id).n,
+    holds: db.prepare(`SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE s.user_id = ? AND s.status <> 'open' AND g.league_id = ? AND g.cancelled = 0`).get(person.id, person.member_league).n,
   });
 
   /* ---------- where people and parks are (distances) ---------- */
@@ -595,7 +595,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   // Deactivating keeps the person and their history but stops them signing in or being offered games.
   route('POST', '/api/referees/:id/deactivate', 'assignor', async ({ params, user }) => {
     const person = refereeInLeague(params.id, user.league_id);
-    const held = db.prepare(`SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE s.user_id = ? AND s.status <> 'open' AND g.league_id = ?`).get(person.id, user.league_id).n;
+    const held = db.prepare(`SELECT COUNT(*) AS n FROM slots s JOIN games g ON g.id = s.game_id WHERE s.user_id = ? AND s.status <> 'open' AND g.league_id = ? AND g.cancelled = 0`).get(person.id, user.league_id).n;
     if (held) {
       throw new HttpError(409, `${person.name} still has ${held} offered or confirmed game${held === 1 ? '' : 's'}. Take ${held === 1 ? 'it' : 'them'} off them first (Games page), then deactivate.`);
     }
@@ -745,14 +745,20 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const game = gameFields(body, user.league_id);
     db.prepare('UPDATE games SET date = ?, start_min = ?, home = ?, away = ?, level = ?, venue = ?, field = ?, miles = ?, preset_id = ?, arrive_early_min = ?, division = ?, cancelled = ? WHERE id = ?')
       .run(game.date, game.start, game.home, game.away, game.level, game.venue, game.field, game.miles, game.presetId, game.arriveEarly, game.division, game.cancelled, existing.id);
-    // Referees on the game are told when the teams, date, time or place changed. Changing only the level or miles is not worth an email.
+    // Referees on the game are told when it is cancelled or put back on, or when the teams, date, time or place changed.
+    // Changing only the level or miles is not worth an email, and neither is editing a game that stays cancelled.
     const after = { ...existing, date: game.date, start_min: game.start, home: game.home, away: game.away, venue: game.venue, field: game.field };
-    if (['date', 'start_min', 'home', 'away', 'venue', 'field'].some((key) => existing[key] !== after[key])) {
+    const moved = ['date', 'start_min', 'home', 'away', 'venue', 'field'].some((key) => existing[key] !== after[key]);
+    const cancelling = !existing.cancelled && game.cancelled;
+    const restoring = existing.cancelled && !game.cancelled;
+    if (cancelling || restoring || (moved && !game.cancelled)) {
       const holders = db.prepare(`SELECT s.role, s.status, u.name, u.email FROM slots s JOIN users u ON u.id = s.user_id
         WHERE s.game_id = ? AND s.status <> 'open' AND u.active = 1`).all(existing.id);
       for (const holder of holders) {
-        sendUpdate(holder.email, gameChangedEmail({ name: holder.name, assignorName: user.name, leagueName: user.league_name, before: existing, after,
-          role: holder.role, status: holder.status, link: `${config.baseUrl}/home` }));
+        const about = { name: holder.name, assignorName: user.name, leagueName: user.league_name, role: holder.role, status: holder.status, link: `${config.baseUrl}/home` };
+        sendUpdate(holder.email, cancelling ? cancelledEmail({ ...about, game: existing })
+          : restoring ? restoredEmail({ ...about, game: after })
+            : gameChangedEmail({ ...about, before: existing, after }));
       }
     }
     autoFindLater(user.league_id, [game.venue]);
@@ -763,7 +769,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('DELETE', '/api/games/:id', 'assignor', async ({ params, user }) => {
     const game = gameInLeague(params.id, user.league_id);
     const held = db.prepare(`SELECT COUNT(*) AS n FROM slots WHERE game_id = ? AND status <> 'open'`).get(game.id).n;
-    if (held) throw new HttpError(409, `${held} referee${held === 1 ? ' is' : 's are'} still offered or confirmed on this game. Unassign them first.`);
+    // A cancelled game can be deleted as it stands: its referees were already told.
+    if (held && !game.cancelled) throw new HttpError(409, `${held} referee${held === 1 ? ' is' : 's are'} still offered or confirmed on this game. Unassign them first.`);
     db.prepare('DELETE FROM games WHERE id = ?').run(game.id);
     return { ok: true };
   });
@@ -818,7 +825,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('GET', '/api/referees/:id', 'assignor', async ({ params, user }) => {
     const person = refereeInLeague(params.id, user.league_id);
     const assignments = db.prepare(`SELECT s.id AS slotId, s.role, s.status, s.fee, g.id AS gameId, g.date, g.start_min AS start, g.home, g.away, g.level, g.venue, g.field
-      FROM slots s JOIN games g ON g.id = s.game_id WHERE s.user_id = ? AND s.status <> 'open' AND g.league_id = ? AND g.date >= ?
+      FROM slots s JOIN games g ON g.id = s.game_id WHERE s.user_id = ? AND s.status <> 'open' AND g.league_id = ? AND g.date >= ? AND g.cancelled = 0
       ORDER BY g.date, g.start_min, g.id`).all(person.id, user.league_id, todayText());
     return { referee: refereeView(person), assignments };
   });
@@ -1075,6 +1082,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     }
     if (answer === 'accept') {
       const game = gameById(slot.game_id);
+      if (game.cancelled) throw new HttpError(409, 'This game was cancelled.');
       const reason = whyBlocked(person.id, game);
       if (reason) throw new HttpError(409, `You cannot accept this game: ${reason}. Update your availability first.`);
       changeSlot(slot, person.id, person.id, 'confirmed');
@@ -1098,6 +1106,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const person = db.prepare('SELECT u.id, u.name FROM users u WHERE u.id = ?').get(link.user_id);
     const member = slot && db.prepare('SELECT 1 FROM memberships WHERE user_id = ? AND league_id = ? AND active = 1').get(person.id, slot.league_id);
     if (!slot || !member || slot.user_id !== person.id || slot.status !== 'offered') throw new HttpError(404, 'This link is no longer valid. The offer may have been answered, withdrawn or expired.');
+    if (gameById(slot.game_id).cancelled) throw new HttpError(409, 'This game was cancelled. There is nothing to answer.');
     return { person: { ...person, league_name: slot.league_name }, slot };
   };
 
