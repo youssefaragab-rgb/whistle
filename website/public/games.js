@@ -572,81 +572,106 @@ const openNewGame = () => openGameForm();
 /* ---------- changing several games at once ---------- */
 // Step 1 (a side sheet): how far to move the games, and/or which venue they all go to. Step 2 (a full page): every game as a spreadsheet,
 // the old time or place in red with an arrow to the new one. Nothing is saved until Apply changes.
-let batchDraft = { amount: '', unit: '60', dir: '1', venue: '', field: '', setMode: 'date', setDate: '', setTime: '' };
+const BATCH_BLANK = { open: '', timeMode: '', timeAmount: '', timeUnit: '60', timeDir: '1', setTime: '', dateMode: '', dayAmount: '', dayDir: '1', setDate: '', venue: '', field: '' };
+let batchDraft = { ...BATCH_BLANK };
+// What each box says it does to the games (its fixed meaning), kept apart from what you have chosen so far (its result, shown in colour).
+const plural = (n, word) => `${n} ${word}${Number(n) === 1 ? '' : 's'}`;
+function batchSummary(d) {
+  const timeUnit = d.timeUnit === '1' ? 'minute' : 'hour';
+  return {
+    time: d.timeMode === 'move' && Number(d.timeAmount) ? `${d.timeDir === '1' ? 'Later' : 'Earlier'} by ${plural(d.timeAmount, timeUnit)}`
+      : d.timeMode === 'set' && d.setTime ? `All start at ${clock(Number(d.setTime.slice(0, 2)) * 60 + Number(d.setTime.slice(3, 5)))}` : '',
+    date: d.dateMode === 'move' && Number(d.dayAmount) ? `${d.dayDir === '1' ? 'Later' : 'Earlier'} by ${plural(d.dayAmount, 'day')}`
+      : d.dateMode === 'set' && d.setDate ? `All on ${dayText(d.setDate)}` : '',
+    venue: [d.venue && `Venue: ${d.venue}`, d.field && `Field: ${d.field}`].filter(Boolean).join(' · '),
+  };
+}
 function openBatch() {
   const ids = view.games.filter((g) => view.selected.has(g.id)).map((g) => g.id);
   const parks = [...new Set([...view.venueNames, ...view.games.map((g) => g.venue)])].sort((a, b) => a.localeCompare(b));
   const d = batchDraft;
-  const sel = (value, now) => (value === now ? ' selected' : '');
-  const sheet = openSheet(`Edit ${ids.length} games`, 'Move them earlier or later, send them all to one venue, or both. You see every change before anything is saved.', `
-    <form class="stack grow" novalidate>
-      <fieldset class="batch-group"><legend>Move the start time</legend>
-        <div class="batch-row">
-          <label class="field" for="b-amount">By<input class="input" id="b-amount" name="amount" type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${esc(d.amount)}"></label>
-          <label class="field" for="b-unit">Unit<select class="input" id="b-unit" name="unit"><option value="1"${sel('1', d.unit)}>minutes</option><option value="60"${sel('60', d.unit)}>hours</option><option value="1440"${sel('1440', d.unit)}>days</option></select></label>
-          <label class="field" for="b-dir">Which way<select class="input" id="b-dir" name="dir"><option value="1"${sel('1', d.dir)}>later</option><option value="-1"${sel('-1', d.dir)}>earlier</option></select></label>
-        </div>
-        <p class="caption">Leave blank to keep every start time. Past midnight moves a game to the next day.</p></fieldset>
-      <fieldset class="batch-group"><legend>Or set them all to the same</legend>
-        <div class="seg" role="group" aria-label="What to set"><button type="button" class="seg-btn" data-b-mode="date">Set date</button><button type="button" class="seg-btn" data-b-mode="time">Set time</button></div>
-        <div id="b-set"></div>
-        <p class="caption">Everything else about each game stays the same. If you also move by an amount above, that happens after.</p></fieldset>
-      <fieldset class="batch-group"><legend>Change the venue</legend>
-        <label class="field" for="b-venue">New venue for all ${ids.length} games<input class="input" id="b-venue" name="venue" list="b-parks" maxlength="60" autocomplete="off" placeholder="Leave blank to keep each game's venue" value="${esc(d.venue)}"></label>
-        <datalist id="b-parks">${parks.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
-        <label class="field" for="b-field">New field (optional)<input class="input" id="b-field" name="field" maxlength="20" placeholder="Leave blank to keep each game's field" value="${esc(d.field)}"></label>
-        <p class="caption">Games at different venues all go to this one.</p></fieldset>
-      <p class="error" id="form-error" role="alert"></p>
-      <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="submit" class="btn btn-cta btn-block">Next</button></div>
-    </form>`);
   let month = (d.setDate || isoDay(new Date())).slice(0, 7);
-  const drawSet = () => {
-    sheet.querySelectorAll('[data-b-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.bMode === batchDraft.setMode)));
-    if (batchDraft.setMode === 'time') {
-      $('#b-set', sheet).innerHTML = `<label class="field" for="b-time">Start every game at<input class="input" id="b-time" name="setTime" type="time" value="${esc(batchDraft.setTime)}"></label>
-        ${batchDraft.setTime ? '<button type="button" class="btn btn-ghost" data-b-clear>Don\'t set a time</button>' : '<p class="caption">Pick a time to use for all of them, or leave it empty.</p>'}`;
-      return;
-    }
+  const sel = (value, now) => (value === now ? ' selected' : '');
+  const switchBtns = (box, modes) => `<div class="seg" role="group" aria-label="${box} change">${modes.map(([key, label]) => `<button type="button" class="seg-btn" data-b-mode="${box}:${key}" data-key="bm-${box}-${key}" aria-pressed="${d[`${box}Mode`] === key}">${label}</button>`).join('')}</div>`;
+  const calendar = () => {
     const [y, m] = month.split('-').map(Number);
     const lead = new Date(y, m - 1, 1).getDay();
     const days = Array.from({ length: new Date(y, m, 0).getDate() }, (_, i) => {
       const iso = `${y}-${pad2(m)}-${pad2(i + 1)}`;
-      return `<button type="button" class="cal-day${iso === batchDraft.setDate ? ' is-edge' : ''}${iso === isoDay(new Date()) ? ' is-today' : ''}" data-b-day="${iso}" aria-pressed="${iso === batchDraft.setDate}" aria-label="${esc(longDay(iso))}">${i + 1}</button>`;
+      return `<button type="button" class="cal-day${iso === d.setDate ? ' is-edge' : ''}${iso === isoDay(new Date()) ? ' is-today' : ''}" data-b-day="${iso}" data-key="bd-${iso}" aria-pressed="${iso === d.setDate}" aria-label="${esc(longDay(iso))}">${i + 1}</button>`;
     });
-    $('#b-set', sheet).innerHTML = `<div class="cal-head"><button type="button" class="btn btn-ghost btn-icon" data-b-month="-1" aria-label="Previous month">&lsaquo;</button><strong>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong><button type="button" class="btn btn-ghost btn-icon" data-b-month="1" aria-label="Next month">&rsaquo;</button></div>
-      <div class="cal-grid" role="group" aria-label="Days">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((x) => `<span class="cal-dow" aria-hidden="true">${x}</span>`).join('')}${Array.from({ length: lead }, () => '<span></span>').join('')}${days.join('')}</div>
-      <p class="caption">${batchDraft.setDate ? `All games move to ${esc(longDay(batchDraft.setDate))}.` : 'Click a day to put every game on it, or leave it empty.'}</p>
-      ${batchDraft.setDate ? '<button type="button" class="btn btn-ghost" data-b-clear>Don\'t set a date</button>' : ''}`;
+    return `<div class="cal-head"><button type="button" class="btn btn-ghost btn-icon" data-b-month="-1" data-key="bmo--1" aria-label="Previous month">&lsaquo;</button><strong>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong><button type="button" class="btn btn-ghost btn-icon" data-b-month="1" data-key="bmo-1" aria-label="Next month">&rsaquo;</button></div>
+      <div class="cal-grid" role="group" aria-label="Days">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((x) => `<span class="cal-dow" aria-hidden="true">${x}</span>`).join('')}${Array.from({ length: lead }, () => '<span></span>').join('')}${days.join('')}</div>`;
   };
-  drawSet();
-  sheet.oninput = (event) => { if (event.target.name === 'setTime') batchDraft.setTime = event.target.value; };
-  sheet.onchange = null;
+  const boxes = [
+    ['time', 'Time', `Changes when each of the ${ids.length} games starts`, () => `${switchBtns('time', [['move', 'Move by'], ['set', 'Set time']])}
+      ${d.timeMode === 'move' ? `<div class="batch-row"><label class="field" for="b-tamount">Amount<input class="input" id="b-tamount" data-draft="timeAmount" type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${esc(d.timeAmount)}"></label>
+        <label class="field" for="b-tunit">Unit<select class="input" id="b-tunit" data-draft="timeUnit"><option value="1"${sel('1', d.timeUnit)}>minutes</option><option value="60"${sel('60', d.timeUnit)}>hours</option></select></label>
+        <label class="field" for="b-tdir">Which way<select class="input" id="b-tdir" data-draft="timeDir"><option value="1"${sel('1', d.timeDir)}>later</option><option value="-1"${sel('-1', d.timeDir)}>earlier</option></select></label></div>` : ''}
+      ${d.timeMode === 'set' ? `<label class="field" for="b-time">Start every game at<input class="input" id="b-time" data-draft="setTime" type="time" value="${esc(d.setTime)}"></label>` : ''}`],
+    ['date', 'Date', `Changes which day each of the ${ids.length} games is on`, () => `${switchBtns('date', [['move', 'Move by'], ['set', 'Set date']])}
+      ${d.dateMode === 'move' ? `<div class="batch-row batch-row-2"><label class="field" for="b-damount">Days<input class="input" id="b-damount" data-draft="dayAmount" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(d.dayAmount)}"></label>
+        <label class="field" for="b-ddir">Which way<select class="input" id="b-ddir" data-draft="dayDir"><option value="1"${sel('1', d.dayDir)}>later</option><option value="-1"${sel('-1', d.dayDir)}>earlier</option></select></label></div>` : ''}
+      ${d.dateMode === 'set' ? calendar() : ''}`],
+    ['venue', 'Venue', `Changes where each of the ${ids.length} games is played`, () => `<label class="field" for="b-venue">New venue<input class="input" id="b-venue" data-draft="venue" list="b-parks" maxlength="60" autocomplete="off" placeholder="Leave blank to keep each game's venue" value="${esc(d.venue)}"></label>
+      <datalist id="b-parks">${parks.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+      <label class="field" for="b-field">New field (optional)<input class="input" id="b-field" data-draft="field" maxlength="20" placeholder="Leave blank to keep each game's field" value="${esc(d.field)}"></label>`],
+  ];
+  const sheet = openSheet(`Edit ${ids.length} games`, 'Open a box to change that part of every selected game. You see every change before anything is saved.', `
+    <form class="stack grow" novalidate>
+      <div class="stack" id="b-boxes"></div>
+      <p class="error" id="form-error" role="alert"></p>
+      <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="submit" class="btn btn-cta btn-block">Next</button></div>
+    </form>`);
+  const draw = (focus) => {
+    const summary = batchSummary(batchDraft);
+    $('#b-boxes', sheet).innerHTML = boxes.map(([key, title, affects, body]) => `<section class="batch-box${d.open === key ? ' is-open' : ''}">
+      <button type="button" class="batch-head" data-b-toggle="${key}" data-key="bt-${key}" aria-expanded="${d.open === key}" aria-controls="b-body-${key}">
+        <span class="batch-title"><strong>${title}</strong><span class="batch-affects">${esc(affects)}</span></span>
+        <span class="batch-result${summary[key] ? ' has-change' : ''}" id="b-result-${key}">${summary[key] ? esc(summary[key]) : 'No change'}</span>
+        <span class="batch-chevron" aria-hidden="true">${d.open === key ? '−' : '+'}</span></button>
+      <div class="batch-body" id="b-body-${key}"${d.open === key ? '' : ' hidden'}>${d.open === key ? body() : ''}</div></section>`).join('');
+    if (focus) focusKey(focus);
+  };
+  draw();
+  sheet.oninput = (event) => {
+    const field = event.target.dataset.draft;
+    if (!field) return;
+    batchDraft[field] = event.target.value;
+    const summary = batchSummary(batchDraft);
+    ['time', 'date', 'venue'].forEach((key) => { const r = $(`#b-result-${key}`, sheet); r.textContent = summary[key] || 'No change'; r.classList.toggle('has-change', Boolean(summary[key])); });
+  };
+  sheet.onchange = sheet.oninput;
   sheet.onclick = (event) => {
+    const toggle = event.target.closest('[data-b-toggle]');
     const mode = event.target.closest('[data-b-mode]');
     const day = event.target.closest('[data-b-day]');
     const step = event.target.closest('[data-b-month]');
-    if (mode) { batchDraft.setMode = mode.dataset.bMode; drawSet(); return; }
-    if (day) { batchDraft.setDate = day.dataset.bDay; drawSet(); const again = $(`[data-b-day="${day.dataset.bDay}"]`, sheet); if (again) again.focus(); return; }
+    if (toggle) { batchDraft.open = batchDraft.open === toggle.dataset.bToggle ? '' : toggle.dataset.bToggle; draw(`bt-${toggle.dataset.bToggle}`); return; }
+    if (mode) {
+      const [box, key] = mode.dataset.bMode.split(':');
+      batchDraft[`${box}Mode`] = batchDraft[`${box}Mode`] === key ? '' : key; // click the lit one again to turn it off
+      draw(mode.dataset.key);
+      return;
+    }
+    if (day) { batchDraft.setDate = batchDraft.setDate === day.dataset.bDay ? '' : day.dataset.bDay; draw(day.dataset.key); return; }
     if (step) {
       const [y, m] = month.split('-').map(Number);
       const next = new Date(y, m - 1 + Number(step.dataset.bMonth), 1);
       month = `${next.getFullYear()}-${pad2(next.getMonth() + 1)}`;
-      drawSet();
-      const again = $(`[data-b-month="${step.dataset.bMonth}"]`, sheet);
-      if (again) again.focus();
-      return;
+      draw(step.dataset.key);
     }
-    if (event.target.closest('[data-b-clear]')) { if (batchDraft.setMode === 'time') batchDraft.setTime = ''; else batchDraft.setDate = ''; drawSet(); }
   };
   $('form', sheet).addEventListener('submit', async (event) => {
     event.preventDefault();
-    const v = Object.fromEntries(new FormData(event.target));
-    Object.assign(batchDraft, { amount: v.amount, unit: v.unit, dir: v.dir, venue: v.venue.trim(), field: v.field.trim() });
-    const shiftMinutes = v.amount === '' ? 0 : Math.round(Number(v.amount) * Number(v.unit) * Number(v.dir));
+    const b = batchDraft;
+    const amount = (value, unit) => (b[value] === '' ? 0 : Math.round(Number(b[value]) * unit));
+    const shiftMinutes = (b.timeMode === 'move' ? amount('timeAmount', Number(b.timeUnit) * Number(b.timeDir)) : 0)
+      + (b.dateMode === 'move' ? amount('dayAmount', 1440 * Number(b.dayDir)) : 0);
     if (!Number.isFinite(shiftMinutes)) { $('#form-error', sheet).textContent = 'Enter how far to move the games as a number.'; return; }
-    const [th, tm] = batchDraft.setTime ? batchDraft.setTime.split(':').map(Number) : [null, null];
-    const payload = { gameIds: ids, shiftMinutes, venue: batchDraft.venue, field: batchDraft.field,
-      setDate: batchDraft.setDate || null, setStart: th === null ? null : th * 60 + tm };
+    const [th, tm] = b.timeMode === 'set' && b.setTime ? b.setTime.split(':').map(Number) : [null, null];
+    const payload = { gameIds: ids, shiftMinutes, venue: b.venue.trim(), field: b.field.trim(),
+      setDate: b.dateMode === 'set' && b.setDate ? b.setDate : null, setStart: th === null ? null : th * 60 + tm };
     await busy($('[type=submit]', sheet), async () => {
       let data;
       try { data = await api.post('/api/games/batch', { ...payload, preview: true }); } catch (error) { $('#form-error', sheet).textContent = error.message; return; }

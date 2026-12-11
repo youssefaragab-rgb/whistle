@@ -565,3 +565,17 @@ dialog.review { position: fixed; inset: 0; width: 100%; height: 100%; max-width:
 .review-head p { margin: var(--space-1) 0 0; max-width: 70ch; }
 .review .sheet-wrap { max-height: none; }
 .was { color: var(--danger); text-decoration: line-through; font-weight: 600; }
+
+/* Edit several games: three closed boxes. The grey line says what a box changes; the coloured line says what you have chosen. */
+.batch-box { border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-200); }
+.batch-head { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 64px; padding: var(--space-3) var(--space-4); border: 0; border-radius: inherit; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+.batch-head:hover { background: var(--surface-100); }
+.batch-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.batch-title strong { font: 700 20px/22px var(--font-display); }
+.batch-affects { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink-muted); }
+.batch-result { flex: none; max-width: 45%; padding: 2px 10px; border-radius: var(--radius-pill); background: var(--surface-300); color: var(--ink-muted); font-size: 12px; font-weight: 600; }
+.batch-result.has-change { background: var(--brand); color: var(--on-brand); font-weight: 700; }
+.batch-chevron { flex: none; width: 20px; text-align: center; font: 700 20px/1 var(--font-sans); color: var(--ink-muted); }
+.batch-body { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 var(--space-4) var(--space-4); }
+.batch-body[hidden] { display: none; }
+.batch-row-2 { grid-template-columns: 1fr 1fr; }
