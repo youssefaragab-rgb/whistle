@@ -5,16 +5,19 @@ const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['con
 const asked = new URLSearchParams(location.search).get('show');
 // Games page filters start on Future; the Assign page shows every game.
 const freshFilters = () => { const f = Filters.newGameFilters(); if (!ASSIGN) f.when = 'future'; return f; };
-const view = { selected: new Set(), hideEmpty: false, venueNames: [], dateOpen: false, month: '', anchor: '', mode: ASSIGN ? 'grid' : 'sheet', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', hideStretch: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: freshFilters(), panelOpen: false };
+const view = { selected: new Set(), hideEmpty: false, venueNames: [], dateOpen: false, month: '', anchor: '', mode: ASSIGN ? 'grid' : 'sheet', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', drafts: [], draftsOpen: false, refSort: 'avail', refFilter: { avail: [], ratings: [], levels: [] }, refMenuOpen: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: freshFilters(), panelOpen: false };
 view.f.status = FILTERS.some(([key]) => key === asked) ? asked : 'all';
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
 // A slot shows as a conflict when the server found a clash; otherwise its own status.
 const shownStatus = (s) => (s.conflict ? 'conflict' : s.status);
+// Assignments waiting to be published (chosen, but the referee has not been told).
+const waitingSlots = () => allSlots().filter((s) => s.draft);
 
 async function load() {
-  const [games, presets, people, parks] = await Promise.all([api.get('/api/games'), api.get('/api/presets'), api.get('/api/referees'),
-    ASSIGN ? Promise.resolve({ venues: [] }) : api.get('/api/venues')]);
+  const [games, presets, people, parks, saved] = await Promise.all([api.get('/api/games'), api.get('/api/presets'), api.get('/api/referees'),
+    ASSIGN ? Promise.resolve({ venues: [] }) : api.get('/api/venues'), ASSIGN ? api.get('/api/drafts') : Promise.resolve({ drafts: [] })]);
+  view.drafts = saved.drafts;
   // Cancelled games stay on the Games page, but there is nothing to assign on them.
   view.games = ASSIGN ? games.games.filter((g) => !g.cancelled) : games.games;
   view.venueNames = parks.venues.map((v) => v.name);
@@ -58,30 +61,46 @@ function gameHtml(game) {
 const HOUR_PX = 76;
 const GRID_FROM = 7;
 const GRID_TO = 22;
+// The little x next to a name on the Assign page. It asks first, then takes them off.
+const removeButton = (s, game, name) => `<button type="button" class="slot-x" data-remove-slot="${s.id}" data-key="x-${s.id}" title="Remove ${esc(name)} from this game" aria-label="Remove ${esc(name)} from game ${game.id}">${icon('close')}</button>`;
+// Why the picked referee cannot take an open slot ('' when they can).
+const boltReason = (s) => {
+  const info = view.bolt.slots.get(s.id);
+  return !info ? 'Not on this day' : info.reason || (info.fit === 'no' ? 'Rating does not suit this role' : '');
+};
+const isTakeable = (s) => s.status === 'open' && !s.draft && !boltReason(s);
 const gridSlot = (s, game) => {
   const key = `slot-${s.id}`;
   const status = shownStatus(s);
-  const bolt = view.bolt && s.status === 'open' ? boltSlot(s, game) : null;
-  const inner = !ASSIGN ? (s.ref
-    ? `<span class="gslot-who"><span class="slot-name" title="${esc(s.conflict ? `${s.ref.name}: ${s.conflict}` : s.ref.name)}">${esc(s.ref.name)}</span>${chip(status)}</span>`
-    : '<span class="slot-name muted">Open</span>') : bolt ? bolt : s.ref
-    ? `<span class="gslot-who"><button type="button" class="name-link slot-name" data-ref="${s.ref.id}" data-slot="${s.id}" data-key="ref-${s.id}" title="${esc(s.conflict ? `${s.ref.name}: ${s.conflict}` : s.ref.name)}" aria-label="${esc(s.ref.name)}, ${s.role}${s.conflict ? `, conflict: ${esc(s.conflict)}` : ''}. See details or unassign">${esc(s.ref.name)}</button>${chip(status)}</span>`
-    : `<button type="button" class="btn btn-primary btn-assign" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role} on ${esc(teams(game))}">Assign</button>`;
-  return `<li class="gslot gslot-${s.ref ? status : 'open'}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${inner}</li>`;
+  const picked = ASSIGN && view.bolt && s.status === 'open' && !s.draft;
+  let inner;
+  if (!ASSIGN) {
+    inner = s.ref
+      ? `<span class="gslot-who"><span class="slot-name" title="${esc(s.conflict ? `${s.ref.name}: ${s.conflict}` : s.ref.name)}">${esc(s.ref.name)}</span>${chip(status)}</span>`
+      : '<span class="slot-name muted">Open</span>';
+  } else if (s.draft) {
+    const name = s.draft.ref.name;
+    inner = `<span class="gslot-who"><span class="slot-who-name"><span class="slot-name" title="${esc(`${name}: waiting to be published`)}">${esc(name)}</span>${removeButton(s, game, name)}</span><span class="draft-tag" title="Not published yet: ${esc(name)} has not been told">To publish</span></span>`;
+  } else if (picked) {
+    inner = boltSlot(s, game);
+  } else if (s.ref) {
+    inner = `<span class="gslot-who"><span class="slot-who-name"><button type="button" class="name-link slot-name" data-ref="${s.ref.id}" data-slot="${s.id}" data-key="ref-${s.id}" title="${esc(s.conflict ? `${s.ref.name}: ${s.conflict}` : s.ref.name)}" aria-label="${esc(s.ref.name)}, ${s.role}${s.conflict ? `, conflict: ${esc(s.conflict)}` : ''}. See details or unassign">${esc(s.ref.name)}</button>${removeButton(s, game, s.ref.name)}</span>${chip(status)}</span>`;
+  } else {
+    inner = `<button type="button" class="btn btn-primary btn-assign" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role} on ${esc(teams(game))}">Assign</button>`;
+  }
+  const red = picked && boltReason(s);
+  return `<li class="gslot gslot-${s.draft ? 'draft' : s.ref ? status : 'open'}${red ? ' gslot-na' : ''}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${inner}</li>`;
 };
-// An open slot while a referee is picked (batch assign): an Offer button if they can take it and batch assign is live, otherwise a short note. Stretch picks are lighter.
+// An open slot while a referee is picked: one tap assigns them (it waits to be published), or a short note says why they cannot.
 function boltSlot(s, game) {
   const info = view.bolt.slots.get(s.id);
   const name = view.bolt.ref.name;
-  const reason = !info ? 'Not on this day' : info.reason || (info.fit === 'no' ? 'Rating does not suit this role' : '');
+  const reason = boltReason(s);
   if (reason) return `<span class="gslot-why" title="${esc(`${name}: ${reason}`)}">${info && info.fit === 'no' && !info.reason ? 'Not suited' : 'Unavailable'}<span class="sr-only">: ${esc(reason)}</span></span>`;
   const stretch = info.fit === 'stretch' || info.fit === 'unrated';
   const tag = info.fit === 'stretch' ? 'Stretch' : info.fit === 'unrated' ? 'Not rated' : '';
-  // Picked once (blue ring): the calendar only shows which spots they could take. Offers need batch assign to be live (green ring).
-  if (!view.bolt.live) return `<span class="gslot-can" title="${esc(`${name} can take this role`)}">${tag ? `${tag} · ` : ''}Can take</span>`;
-  if (stretch && view.hideStretch) return `<span class="gslot-why" title="${esc(`${name}: ${tag.toLowerCase()} pick, hidden by the filter`)}">${tag}</span>`;
   const away = info.miles === null || info.miles === undefined ? '' : `${milesText(info.miles)}${info.travel === null ? '' : `, about ${info.travel} min`}`;
-  return `${tag ? `<span class="gslot-tag">${tag}</span>` : ''}${away ? `<span class="gslot-meta" title="${esc(away)} from ${esc(name)}'s home">${milesText(info.miles)}</span>` : ''}<button type="button" class="btn ${stretch ? 'btn-secondary' : 'btn-primary'} btn-assign" data-bolt-offer="${s.id}" data-key="slot-${s.id}" aria-label="Offer ${s.role} on ${esc(teams(game))} to ${esc(name)}${tag ? `, ${tag.toLowerCase()}` : ''}">${icon('bolt')}Offer</button>`;
+  return `${tag ? `<span class="gslot-tag">${tag}</span>` : ''}${away ? `<span class="gslot-meta" title="${esc(away)} from ${esc(name)}'s home">${milesText(info.miles)}</span>` : ''}<button type="button" class="btn ${stretch ? 'btn-secondary' : 'btn-primary'} btn-assign" data-bolt-assign="${s.id}" data-key="slot-${s.id}" aria-label="Assign ${esc(name)} as ${s.role} on ${esc(teams(game))}${tag ? `, ${tag.toLowerCase()}` : ''}">Assign</button>`;
 }
 // The level text split into the age (U15) and the rest (Boys, ECNL...), shown beside the referee squares.
 // Age and gender in one tag (U12M, U12F, U12C for coed). The level is the league the game is played in: the "League" typed on the game,
@@ -97,7 +116,10 @@ const gridGame = (game, base) => {
   const { age, level } = levelParts(game);
   const top = ((game.start - base * 60) / 60) * HOUR_PX;
   const height = ((game.length || 90) / 60) * HOUR_PX;
-  return `<article class="gcard${view.selected.has(game.id) ? ' is-selected' : ''}${game.cancelled ? ' is-cancelled' : ''}" style="top:${top}px;height:${height}px" aria-label="${esc(`${teams(game)}, ${clock(game.start)}`)}">
+  // The picked referee cannot work anything here (a game they are already on is not reddened).
+  const notForThem = ASSIGN && view.bolt && !game.slots.some(isTakeable)
+    && !game.slots.some((s) => (s.draft ? s.draft.ref.id : s.ref && s.ref.id) === view.bolt.ref.id);
+  return `<article class="gcard${view.selected.has(game.id) ? ' is-selected' : ''}${game.cancelled ? ' is-cancelled' : ''}${notForThem ? ' is-na' : ''}" style="top:${top}px;height:${height}px" aria-label="${esc(`${teams(game)}, ${clock(game.start)}${notForThem ? `, not available for ${view.bolt.ref.name}` : ''}`)}">
     <div class="gcard-head"><strong>${esc(teams(game))}${cancelledTag(game)}</strong>${ASSIGN ? '' : selBtn(game)}
       <button type="button" class="btn btn-ghost btn-icon" data-edit-game="${game.id}" data-key="edit-${game.id}" aria-label="Edit game ${esc(teams(game))}">${icon('gear')}</button></div>
     <div class="gcard-body">
@@ -139,52 +161,109 @@ function gridHtml(shown) {
   const open = day.flatMap((g) => g.slots).filter((s) => s.status === 'open').length;
   const head = columns.map(([key, c]) => `<div class="grid-colhead${used.has(key) ? '' : ' is-empty'}"><strong>${esc(c.venue)}</strong><span class="caption">${c.field ? esc(c.field) : '&nbsp;'}</span></div>`).join('');
   const cols = columns.map(([key, c]) => `<div class="grid-col" role="group" aria-label="${esc(`${c.venue}, ${c.field || 'no field'}`)}">${day.filter((g) => `${g.venue.toLowerCase()}|${g.field}` === key).map((g) => gridGame(g, first)).join('')}</div>`).join('');
-  const banner = !view.bolt ? '' : view.bolt.live
-    ? `<div class="bolt-banner is-live" role="status">${icon('bolt')}<div class="grow"><strong>Batch assign is live for ${esc(view.bolt.ref.name)}</strong><span class="caption">Click Offer on each spot you want them in. Lighter buttons are stretch picks.</span></div>
-      <label class="check"><input type="checkbox" id="bolt-hide-stretch"${view.hideStretch ? ' checked' : ''}> Hide stretch picks</label><button type="button" class="btn btn-secondary" data-bolt-done>Done</button></div>`
-    : `<div class="bolt-banner" role="status">${icon('bolt')}<div class="grow"><strong>${esc(view.bolt.ref.name)} is picked</strong><span class="caption">The calendar shows the spots they can take. Double-click their name, or press Go live, to offer them games.</span></div>
-      <button type="button" class="btn btn-primary" data-bolt-live>Go live</button><button type="button" class="btn btn-secondary" data-bolt-done>Done</button></div>`;
-  return `<section class="stack"><div class="day-heading"><h2>${longDay(view.gridDay)}</h2><span class="caption">${day.length} ${day.length === 1 ? 'game' : 'games'} · ${open} open ${open === 1 ? 'slot' : 'slots'}</span></div>${banner}
+  const waiting = waitingSlots().length;
+  const publishBar = !ASSIGN ? '' : `<div class="publish-bar"><span class="caption" role="status">${waiting ? `${waiting} ${waiting === 1 ? 'assignment' : 'assignments'} waiting to be published` : 'Nothing waiting to be published'}</span>
+    <button type="button" class="btn btn-secondary" data-save-draft${waiting ? '' : ' disabled'}>Save Draft</button><button type="button" class="btn btn-primary" data-publish${waiting ? '' : ' disabled'}>Publish Assignments</button></div>`;
+  return `<section class="stack"><div class="day-heading"><h2>${longDay(view.gridDay)}</h2><span class="caption">${day.length} ${day.length === 1 ? 'game' : 'games'} · ${open} open ${open === 1 ? 'slot' : 'slots'}</span>${publishBar}</div>
     <div class="grid-scroll" tabindex="0" role="region" aria-label="Calendar for ${esc(longDay(view.gridDay))}, one column per field, hour by hour">
       <div class="grid" style="--hour:${HOUR_PX}px;--hours:${hours.length};grid-template-columns:48px ${columns.map(([key]) => (used.has(key) ? 'minmax(208px, 232px)' : '104px')).join(' ')}"><div class="grid-corner">Time</div>${head}
         <div class="grid-times" aria-hidden="true">${hours.map((h) => `<div class="grid-hour num">${hourName(h)}</div>`).join('')}</div>${cols}</div></div></section>`;
 }
 
-/* ---------- Bolt: referee panel and armed mode ---------- */
+/* ---------- Referee panel: pick a referee, see where they can work, assign with one tap ---------- */
 const DAY_ORDER = { free: 0, partial: 1, out: 2 };
 function boltDayText(day) {
   return day.status === 'out' ? 'Not available' : day.status === 'partial' ? `Free ${clock(day.from)} to ${clock(day.to)}` : 'Free all day';
 }
+// How the referees can be ordered. The first is how the list starts.
+const byName = (a, b) => a.name.localeCompare(b.name);
+const lowerFirst = (a, b) => (a.rating ?? 999) - (b.rating ?? 999);
+const licenseRank = (r) => { const i = REF_LEVELS.indexOf(r.level); return i < 0 ? -1 : i; };
+const REF_SORTS = [
+  ['avail', 'Availability that day', (a, b) => DAY_ORDER[a.day.status] - DAY_ORDER[b.day.status] || lowerFirst(a, b) || byName(a, b)],
+  ['name', 'Name, A to Z', byName],
+  ['rating', 'Rating, best first', (a, b) => lowerFirst(a, b) || byName(a, b)],
+  ['ratingLow', 'Rating, lowest first', (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || byName(a, b)],
+  ['license', 'License, highest first', (a, b) => licenseRank(b) - licenseRank(a) || byName(a, b)],
+  ['light', 'Fewest games that day', (a, b) => a.gamesThatDay - b.gamesThatDay || DAY_ORDER[a.day.status] - DAY_ORDER[b.day.status] || byName(a, b)],
+  ['busy', 'Most games that day', (a, b) => b.gamesThatDay - a.gamesThatDay || byName(a, b)],
+];
+const refFilterCount = () => view.refFilter.avail.length + view.refFilter.ratings.length + view.refFilter.levels.length;
+const shownReferees = () => {
+  const f = view.refFilter;
+  const sort = REF_SORTS.find(([key]) => key === view.refSort) || REF_SORTS[0];
+  return Filters.filterByName(view.boltRefs, view.boltQuery)
+    .filter((r) => (!f.avail.length || f.avail.includes(r.day.status)) && (!f.ratings.length || f.ratings.includes(r.rating ? String(r.rating) : 'none'))
+      && (!f.levels.length || f.levels.includes(r.level || 'none')))
+    .sort(sort[2]);
+};
 function drawBoltList() {
   const list = $('#bolt-list');
   if (!list) return;
-  const people = Filters.filterByName(view.boltRefs, view.boltQuery)
-    .sort((a, b) => DAY_ORDER[a.day.status] - DAY_ORDER[b.day.status] || (a.rating ?? 999) - (b.rating ?? 999) || a.name.localeCompare(b.name));
-  list.innerHTML = people.length ? people.map((r) => `<li><button type="button" class="bolt-ref" data-bolt-ref="${r.id}" data-key="bolt-${r.id}" aria-pressed="${Boolean(view.bolt && view.bolt.ref.id === r.id)}"${view.bolt && view.bolt.ref.id === r.id && view.bolt.live ? ' data-live="true"' : ''}>
-      <span class="bolt-mark">${icon('bolt')}</span><span class="grow"><strong>${esc(r.name)}</strong>
+  const people = shownReferees();
+  list.innerHTML = people.length ? people.map((r) => `<li><button type="button" class="bolt-ref" data-bolt-ref="${r.id}" data-key="bolt-${r.id}" aria-pressed="${Boolean(view.bolt && view.bolt.ref.id === r.id)}">
+      <span class="grow"><strong>${esc(r.name)}</strong>
       <span class="caption">${esc(r.rating ? ratingText(r.rating) : 'Not rated')}${r.level ? ` · ${esc(r.level)}` : ''}</span>
       <span class="caption ${r.day.status === 'out' ? 'error' : 'free'}">${boltDayText(r.day)}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'}` : ''}</span></span></button></li>`).join('')
     : '<li class="muted">No referees match.</li>';
+  const count = $('#bolt-count');
+  if (count) count.textContent = view.boltRefs.length && people.length !== view.boltRefs.length ? `Showing ${people.length} of ${view.boltRefs.length} referees` : '';
 }
-// The referee panel is always there, to the right of the games, in both views.
+// The "Filter or Sort" menu under the search box: how to order the referees, and which ones to show. Its options come from the referees on the day.
+function drawBoltMenu() {
+  const menu = $('#bolt-menu');
+  const button = $('#bolt-menu-button');
+  if (!menu) return;
+  const f = view.refFilter;
+  const ratings = [...new Set(view.boltRefs.map((r) => (r.rating ? String(r.rating) : 'none')))].sort((a, b) => (a === 'none') - (b === 'none') || Number(a) - Number(b));
+  const levels = REF_LEVELS.filter((l) => view.boltRefs.some((r) => r.level === l)).concat(view.boltRefs.some((r) => !r.level) ? ['none'] : []);
+  const box = (name, value, label, on) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(value)}"${on ? ' checked' : ''}> ${esc(label)}</label>`;
+  menu.innerHTML = `<fieldset class="bolt-group"><legend>Sort by</legend>${REF_SORTS.map(([key, label]) => `<label class="check"><input type="radio" name="refSort" value="${key}"${view.refSort === key ? ' checked' : ''}> ${esc(label)}</label>`).join('')}</fieldset>
+    <fieldset class="bolt-group"><legend>Show only</legend>
+      ${[['free', 'Free all day'], ['partial', 'Free part of the day'], ['out', 'Not available']].map(([v, l]) => box('avail', v, l, f.avail.includes(v))).join('')}</fieldset>
+    ${ratings.length ? `<fieldset class="bolt-group"><legend>Rating</legend>${ratings.map((r) => box('ratings', r, r === 'none' ? 'Not rated' : r, f.ratings.includes(r))).join('')}</fieldset>` : ''}
+    ${levels.length ? `<fieldset class="bolt-group"><legend>License</legend>${levels.map((l) => box('levels', l, l === 'none' ? 'Not set' : l, f.levels.includes(l))).join('')}</fieldset>` : ''}
+    <button type="button" class="btn btn-ghost" data-bolt-reset>Reset</button>`;
+  menu.hidden = !view.refMenuOpen;
+  button.setAttribute('aria-expanded', String(view.refMenuOpen));
+  const on = refFilterCount() + (view.refSort === 'avail' ? 0 : 1);
+  button.innerHTML = `${icon('gear')}Filter or Sort${on ? `<span class="badge" aria-hidden="true">${on}</span><span class="sr-only">, ${on} on</span>` : ''}`;
+}
+function readBoltMenu() {
+  const menu = $('#bolt-menu');
+  const many = (name) => [...menu.querySelectorAll(`input[name="${name}"]:checked`)].map((i) => i.value);
+  const sort = menu.querySelector('input[name="refSort"]:checked');
+  view.refSort = sort ? sort.value : 'avail';
+  view.refFilter = { avail: many('avail'), ratings: many('ratings'), levels: many('levels') };
+  drawBoltList();
+  const button = $('#bolt-menu-button');
+  const on = refFilterCount() + (view.refSort === 'avail' ? 0 : 1);
+  button.innerHTML = `${icon('gear')}Filter or Sort${on ? `<span class="badge" aria-hidden="true">${on}</span><span class="sr-only">, ${on} on</span>` : ''}`;
+}
+// The referee panel is always there, to the right of the games.
 function drawBoltPanel() {
   const panel = $('#bolt-panel');
   panel.hidden = false;
   if (!$('#bolt-list', panel)) {
-    panel.innerHTML = `<h2>${icon('bolt')}Batch assign</h2><p class="caption" id="bolt-help"></p>
+    panel.innerHTML = `<p class="caption" id="bolt-help"></p>
       <label class="sr-only" for="bolt-day">Day</label><select class="input" id="bolt-day"></select>
-      <label class="sr-only" for="bolt-search">Search referees</label><input class="input" id="bolt-search" type="search" placeholder="Search referees" autocomplete="off" value="${esc(view.boltQuery)}">
+      <div class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-5-5"/></svg>
+        <label class="sr-only" for="bolt-search">Search referees</label><input class="input" id="bolt-search" type="search" placeholder="Search referees" autocomplete="off" value="${esc(view.boltQuery)}"></div>
+      <button type="button" class="filter bolt-sort" id="bolt-menu-button" aria-expanded="false" aria-controls="bolt-menu"></button>
+      <div class="bolt-menu" id="bolt-menu" hidden></div>
+      <p class="caption" id="bolt-count" role="status"></p>
       <ul class="bolt-list" id="bolt-list"></ul>`;
   }
   const days = view.allDays || [];
   $('#bolt-day', panel).innerHTML = days.map((d) => `<option value="${d}"${d === view.gridDay ? ' selected' : ''}>${esc(dayText(d))}</option>`).join('');
   $('#bolt-day', panel).disabled = !days.length;
-  $('#bolt-help', panel).textContent = !view.gridDay ? 'Add games to batch assign.'
-    : view.bolt ? (view.bolt.live ? `Live for ${view.bolt.ref.name}. Click their spots on the calendar.` : `${view.bolt.ref.name} is picked. Double-click again to go live.`)
-    : 'Click a referee to see their spots. Double-click to batch assign.';
+  $('#bolt-help', panel).textContent = !view.gridDay ? 'Add games to start assigning.'
+    : view.bolt ? `${view.bolt.ref.name} is picked. Red games are ones they cannot work. Tap Assign on an open spot.`
+    : 'Click a referee to see where they can work.';
+  drawBoltMenu();
   drawBoltList();
 }
-// Loads the day's referees and, if one is picked, which open slots they can take. Called when the day changes and after anything is offered.
+// Loads the day's referees and, if one is picked, which open slots they can take. Called when the day changes and after anything is assigned.
 async function boltRefresh() {
   if (!view.gridDay) return;
   const day = view.gridDay;
@@ -194,7 +273,7 @@ async function boltRefresh() {
     if (day !== view.gridDay) return; // the day changed while loading
     view.boltRefs = refs.referees;
     view.boltDay = day;
-    if (mine) view.bolt = { ref: mine.referee, live: view.bolt.live, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
+    if (mine) view.bolt = { ref: mine.referee, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
   } catch (error) {
     view.boltDay = day; // do not retry in a loop
     if (view.bolt) view.bolt = null;
@@ -202,27 +281,122 @@ async function boltRefresh() {
   }
   render();
 }
-// One click picks a referee (blue ring); a double click goes live (green ring). Clicking the picked referee once more puts them back.
-async function armBolt(refId, { live = false, toggle = false } = {}) {
+// One click picks a referee (the calendar shows where they can work); clicking them again puts them back.
+async function armBolt(refId, { toggle = false } = {}) {
   if (toggle && view.bolt && view.bolt.ref.id === refId) { view.bolt = null; return render(); }
   try {
     const mine = await api.get(`/api/referees/${refId}/bolt?date=${view.gridDay}`);
-    view.bolt = { ref: mine.referee, live, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
+    view.bolt = { ref: mine.referee, slots: new Map(mine.slots.map((x) => [x.slotId, x])) };
   } catch (error) { return fail(error); }
-  if (live && view.mode !== 'grid') view.mode = 'grid'; // batch assign works on the calendar
+  if (view.mode !== 'grid') view.mode = 'grid';
   render();
   focusKey(`bolt-${refId}`);
 }
-async function boltOffer(slotId, button) {
+// One tap: the picked referee goes on the spot, waiting to be published. Nobody is told yet.
+async function boltAssign(slotId, button) {
   const referee = view.bolt.ref;
   await busy(button, async () => {
-    try { await api.post(`/api/slots/${slotId}/offer`, { userId: referee.id }); } catch (error) { return fail(error); }
+    try { await api.post(`/api/slots/${slotId}/draft`, { userId: referee.id }); } catch (error) { return fail(error); }
     await load();
     await boltRefresh();
-    refreshSummary();
-    toast(`Offer made to ${referee.name}. They will see it when they sign in.`, async () => {
-      try { await api.post(`/api/slots/${slotId}/undo`); await load(); await boltRefresh(); refreshSummary(); } catch (error) { fail(error); }
+    toast(`${referee.name} is on the list to be published.`, async () => {
+      try { await api.post(`/api/slots/${slotId}/clear`); await load(); await boltRefresh(); refreshSummary(); } catch (error) { fail(error); }
     });
+  });
+}
+
+/* ---------- Publish, save a draft, saved drafts, remove a referee ---------- */
+const waitingReferees = () => new Set(waitingSlots().map((s) => s.draft.ref.id)).size;
+async function publishAll(button) {
+  const n = waitingSlots().length;
+  if (!n) return;
+  const people = waitingReferees();
+  const ok = await askConfirm('Publish assignments?', `Send ${n} ${n === 1 ? 'assignment' : 'assignments'} to ${people} ${people === 1 ? 'referee' : 'referees'} now.`,
+    { detail: 'They are told right away and can answer from their Home page.', confirmText: 'Publish' });
+  if (!ok) return;
+  await busy(button, async () => {
+    let result;
+    try { result = await api.post('/api/drafts/publish'); } catch (error) { return fail(error); }
+    await load();
+    if (view.bolt) await boltRefresh();
+    refreshSummary();
+    $('main').focus();
+    toast(result.failed.length
+      ? `Published ${result.published}. ${result.failed.length} could not go out: ${result.failed[0].name}: ${result.failed[0].error}`
+      : `Published ${result.published} ${result.published === 1 ? 'assignment' : 'assignments'}. Referees were notified.`);
+  });
+}
+async function saveDraft(button) {
+  const n = waitingSlots().length;
+  if (!n) return;
+  const name = await askText('Save draft', `Name this draft. It keeps the ${n} waiting ${n === 1 ? 'assignment' : 'assignments'}, with today's date and time.`,
+    { label: 'Draft name', placeholder: 'For example, Saturday U15 games', max: 80 }, { confirmText: 'Save draft' });
+  if (!name) return;
+  await busy(button, async () => {
+    try { await api.post('/api/drafts', { name }); } catch (error) { return fail(error); }
+    await load();
+    if (view.bolt) await boltRefresh();
+    toast(`Saved "${name}". Find it under Saved Drafts.`);
+  });
+}
+const stamp = (ms) => { const d = new Date(ms); return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} at ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`; };
+// The Saved Drafts button is greyed out and does nothing until there is a draft.
+function drawDrafts() {
+  const button = $('#drafts-button');
+  const panel = $('#drafts-panel');
+  if (!button) return;
+  const n = view.drafts.length;
+  button.disabled = n === 0;
+  button.innerHTML = `${icon('file')}Saved Drafts${n ? `<span class="badge" aria-hidden="true">${n}</span><span class="sr-only">, ${n} saved</span>` : ''}`;
+  if (!n) view.draftsOpen = false;
+  button.setAttribute('aria-expanded', String(view.draftsOpen));
+  panel.hidden = !view.draftsOpen;
+  panel.innerHTML = `<div class="filter-head"><h2>Saved drafts</h2><button type="button" class="btn btn-primary" data-close-drafts>Done</button></div>
+    <ul class="drafts-list">${view.drafts.map((d) => `<li class="draft-row"><div class="grow"><strong>${esc(d.name)}</strong>
+      <span class="caption">Saved ${esc(stamp(d.createdAt))} · ${d.count} ${d.count === 1 ? 'assignment' : 'assignments'}</span></div>
+      <button type="button" class="btn btn-secondary" data-draft-open="${d.id}" aria-label="Open draft ${esc(d.name)}">Open</button>
+      <button type="button" class="btn btn-ghost" data-draft-delete="${d.id}" aria-label="Delete draft ${esc(d.name)}">Delete</button></li>`).join('')}</ul>`;
+}
+const closeDrafts = () => { view.draftsOpen = false; drawDrafts(); };
+async function openDraft(draftId, button) {
+  const draft = view.drafts.find((d) => d.id === draftId);
+  if (!draft) return;
+  const waiting = waitingSlots().length;
+  if (waiting && !await askConfirm('Replace the waiting assignments?', `${waiting} ${waiting === 1 ? 'assignment is' : 'assignments are'} waiting to be published. Opening "${draft.name}" replaces them.`,
+    { detail: 'Save them as a draft first if you want to keep them.', confirmText: 'Replace and open' })) return;
+  await busy(button, async () => {
+    let result;
+    try { result = await api.post(`/api/drafts/${draftId}/open`, { replace: waiting > 0 }); } catch (error) { return fail(error); }
+    view.draftsOpen = false;
+    await load();
+    if (view.bolt) await boltRefresh();
+    toast(`Opened "${result.name}": ${result.loaded} ${result.loaded === 1 ? 'assignment' : 'assignments'} ready to publish${result.skipped ? `. ${result.skipped} no longer possible and left out.` : '.'}`);
+  });
+}
+async function deleteDraft(draftId, button) {
+  const draft = view.drafts.find((d) => d.id === draftId);
+  if (!draft || !await askConfirm('Delete this draft?', `"${draft.name}" will be deleted. This cannot be undone.`, { confirmText: 'Delete draft', danger: true })) return;
+  await busy(button, async () => {
+    try { await api.del(`/api/drafts/${draftId}`); } catch (error) { return fail(error); }
+    await load();
+    toast(`Deleted "${draft.name}".`);
+  });
+}
+// The little x: ask first, then take the referee off the game. Someone only waiting to be published was never told, so nobody is emailed.
+async function removeFromGame(slotId, button) {
+  const game = view.games.find((g) => g.slots.some((s) => s.id === slotId));
+  const slot = game && game.slots.find((s) => s.id === slotId);
+  const person = slot && (slot.draft ? slot.draft.ref : slot.ref);
+  if (!person) return;
+  const ok = await askConfirm('Remove referee?', `Remove ${person.name} from game ${game.id}?`,
+    { detail: `${teams(game)}, ${dayText(game.date)} at ${clock(game.start)}. ${slot.draft ? `${person.name} has not been told about this one yet.` : `${person.name} will be told they are no longer on it.`}`, confirmText: 'Remove', danger: true });
+  if (!ok) return;
+  await busy(button, async () => {
+    try { await api.post(`/api/slots/${slotId}/clear`); } catch (error) { return fail(error); }
+    await load();
+    if (view.bolt) await boltRefresh();
+    refreshSummary();
+    toast(`${person.name} was removed from game ${game.id}.`);
   });
 }
 
@@ -418,6 +592,7 @@ function render() {
   if (!ASSIGN) applySelection();
   if (ASSIGN) {
     drawBoltPanel();
+    drawDrafts();
     if (view.gridDay && view.boltDay !== view.gridDay) boltRefresh();
   }
 }
@@ -431,7 +606,7 @@ async function openAssign(slotId) {
   const f = Filters.newCandidateFilters();
   const card = (r) => `<li class="person"><div><h3>${esc(r.name)}</h3><div class="caption">${r.rating ? `<strong class="fit fit-${r.fit}">${FIT_TEXT[r.fit]}</strong> · ${esc(ratingText(r.rating))}` : '<strong class="fit fit-unrated">Not rated</strong>'} · ${esc(r.level || 'No level set')}${r.gamesThatDay ? ` · ${r.gamesThatDay} ${r.gamesThatDay === 1 ? 'game' : 'games'} that day` : ''} · ${r.miles === null ? '<span class="muted">distance unknown</span>' : `<strong class="num">${milesText(r.miles)} from the park</strong>${r.travel === null || r.travel === undefined ? '' : ` · about ${r.travel} min drive`}`}</div>
       ${r.reason ? `<div class="error">Conflict: ${esc(r.reason)}</div>` : '<div class="caption free">Available</div>'}</div>
-      ${r.reason ? '' : `<button type="button" class="btn btn-cta" data-offer="${r.id}" data-name="${esc(r.name)}">Offer game<span class="sr-only"> to ${esc(r.name)}</span></button>`}</li>`;
+      ${r.reason ? '' : `<button type="button" class="btn btn-cta" data-offer="${r.id}" data-name="${esc(r.name)}">Assign<span class="sr-only"> ${esc(r.name)}</span></button>`}</li>`;
   const sheet = openSheet(`Assign ${slot.role}`, `${teams(game)} · ${dayText(game.date)}, ${clock(game.start)}`,
     `<p class="caption">Available referees are listed first, then the best fit for this game${data.game.age ? ` (U${data.game.age}${data.game.top ? ', top league' : ''})` : ''}, then who lives closest to the park, then rating. Fee: $${data.slot.fee}.</p>
     ${people.length ? `<form id="cand-filters" class="stack" novalidate aria-label="Filter referees">
@@ -471,7 +646,7 @@ async function openAssign(slotId) {
     if (!button) return;
     await busy(button, async () => {
       try {
-        await api.post(`/api/slots/${slotId}/offer`, { userId: Number(button.dataset.offer) });
+        await api.post(`/api/slots/${slotId}/draft`, { userId: Number(button.dataset.offer) });
       } catch (error) {
         return fail(error);
       }
@@ -479,8 +654,8 @@ async function openAssign(slotId) {
       await load();
       refreshSummary();
       focusKey(`row-slot-${slotId}`);
-      toast(`Offer made to ${button.dataset.name}. They will see it when they sign in.`, async () => {
-        try { await api.post(`/api/slots/${slotId}/undo`); await load(); refreshSummary(); focusKey(`slot-${slotId}`); } catch (error) { fail(error); }
+      toast(`${button.dataset.name} is on the list to be published.`, async () => {
+        try { await api.post(`/api/slots/${slotId}/clear`); await load(); refreshSummary(); focusKey(`slot-${slotId}`); } catch (error) { fail(error); }
       });
     });
   };
@@ -817,7 +992,7 @@ async function openSuggest() {
   const notes = [];
   if (data.unfilled) notes.push(`${data.unfilled} open ${data.unfilled === 1 ? 'slot' : 'slots'} had no suitable free referee.`);
   if (data.unrated) notes.push(`${data.unrated} ${data.unrated === 1 ? 'referee has' : 'referees have'} no rating and ${data.unrated === 1 ? 'was' : 'were'} left out. Rate them on the Referees page.`);
-  const sheet = openSheet('Suggested assignments', 'Park by park, keeping referees on back-to-back games at the same park where they can. Nothing is offered until you press the button.', `
+  const sheet = openSheet('Suggested assignments', 'Park by park, keeping referees on back-to-back games at the same park where they can. Nothing is sent to referees until you publish.', `
     ${notes.length ? `<div class="stack">${notes.map((n) => `<p class="caption">${esc(n)}</p>`).join('')}</div>` : ''}
     ${picks.length ? `<form id="pick-filters" class="stack" novalidate aria-label="Filter suggestions">
           <label class="sr-only" for="pk-query">Search referee, team or venue</label><input class="input" id="pk-query" name="query" type="search" placeholder="Search referee, team or venue" autocomplete="off">
@@ -827,23 +1002,23 @@ async function openSuggest() {
             <button type="button" class="btn btn-ghost" data-clear-picks>Clear</button>
           </div>
         </form>
-      <p class="caption">Only the picks shown below are offered, so you can filter to one weekend or one referee first.</p>
+      <p class="caption">Only the picks shown below are added to your list to publish, so you can filter to one weekend or one referee first.</p>
       <div class="row between"><strong id="pick-count" role="status"></strong><label class="check"><input type="checkbox" id="keep-all"> Select all shown</label></div>
       <div id="pick-list"></div>
-      <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="button" class="btn btn-cta btn-block" id="offer-kept">Offer</button></div>`
+      <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="button" class="btn btn-cta btn-block" id="offer-kept">Assign</button></div>`
       : '<div class="empty"><p class="muted">Nothing to suggest right now. Open slots may need rated referees who are free, or games with a level such as U15.</p></div>'}`);
   if (!picks.length) return;
   const shownIndexes = () => picks.map((p, i) => [p, i]).filter(([p]) => Filters.filterPicks([p], f).length).map(([, i]) => i);
   const draw = () => {
     const shown = shownIndexes();
-    $('#pick-list', sheet).innerHTML = shown.length ? `<ul class="people">${shown.map((i) => { const p = picks[i]; return `<li class="person"><label class="check grow"><input type="checkbox" data-keep="${i}"${selected.has(i) ? ' checked' : ''} aria-label="Offer ${esc(p.role)} on ${esc(`${p.home} vs ${p.away}`)} to ${esc(p.name)}">
+    $('#pick-list', sheet).innerHTML = shown.length ? `<ul class="people">${shown.map((i) => { const p = picks[i]; return `<li class="person"><label class="check grow"><input type="checkbox" data-keep="${i}"${selected.has(i) ? ' checked' : ''} aria-label="Assign ${esc(p.name)} as ${esc(p.role)} on ${esc(`${p.home} vs ${p.away}`)}">
         <span><strong>${esc(p.name)}</strong> <span class="caption">${esc(ratingText(p.rating))}${p.fit === 'stretch' ? ' · <strong class="fit fit-stretch">Stretch</strong>' : ''}${p.miles === null || p.miles === undefined ? '' : ` · ${milesText(p.miles)} from the park`}${p.inARow > 1 ? ` · <strong>game ${p.inARow} in a row here</strong>` : ''}</span><br>${p.role} · ${esc(`${p.home} vs ${p.away}`)}<br>
         <span class="caption">${dayText(p.date)}, ${clock(p.start)} · ${esc([p.level, p.venue, p.field].filter(Boolean).join(' · '))}</span></span></label></li>`; }).join('')}</ul>`
       : '<p class="muted">No suggestions match these filters.</p>';
     const kept = shown.filter((i) => selected.has(i)).length;
     $('#pick-count', sheet).textContent = `${kept} of ${shown.length} shown selected (${picks.length} suggested in all)`;
     $('#offer-kept', sheet).disabled = kept === 0;
-    $('#offer-kept', sheet).textContent = kept ? `Offer ${kept} ${kept === 1 ? 'game' : 'games'}` : 'Offer';
+    $('#offer-kept', sheet).textContent = kept ? `Assign ${kept} ${kept === 1 ? 'game' : 'games'}` : 'Assign';
     $('#keep-all', sheet).checked = shown.length > 0 && kept === shown.length;
   };
   const readFilters = () => {
@@ -874,8 +1049,8 @@ async function openSuggest() {
       refreshSummary();
       $('main').focus();
       toast(result.failed.length
-        ? `Offered ${result.offered}. ${result.failed.length} could not be offered: ${result.failed[0].error}`
-        : `Offered ${result.offered} ${result.offered === 1 ? 'game' : 'games'}. Referees were emailed.`);
+        ? `Added ${result.drafted} to publish. ${result.failed.length} could not be added: ${result.failed[0].error}`
+        : `Added ${result.drafted} ${result.drafted === 1 ? 'assignment' : 'assignments'} to publish. Nothing is sent until you press Publish Assignments.`);
     });
   };
 }
@@ -987,15 +1162,16 @@ function main() {
   panel.addEventListener('input', () => { readPanel(); render(); });
   panel.addEventListener('change', () => { readPanel(); render(); });
   if ($('#new-game')) $('#new-game').addEventListener('click', openNewGame);
-  $('main').addEventListener('change', (event) => { if (event.target.id === 'bolt-hide-stretch') { view.hideStretch = event.target.checked; render(); } });
   if (ASSIGN) {
-    $('#bolt-panel').addEventListener('dblclick', (event) => {
-      const person = event.target.closest('[data-bolt-ref]');
-      if (person) armBolt(Number(person.dataset.boltRef), { live: true });
+    $('#bolt-panel').addEventListener('change', (event) => {
+      if (event.target.id === 'bolt-day') { view.gridDay = event.target.value; render(); }
+      else if (event.target.closest('#bolt-menu')) readBoltMenu();
     });
-    $('#bolt-panel').addEventListener('change', (event) => { if (event.target.id === 'bolt-day') { view.gridDay = event.target.value; render(); } });
     $('#bolt-panel').addEventListener('input', (event) => { if (event.target.id === 'bolt-search') { view.boltQuery = event.target.value; drawBoltList(); } });
-    // The day buttons and the day list sit above the grid, outside <main>'s list, so they are wired here.
+    $('#bolt-panel').addEventListener('click', (event) => {
+      if (event.target.closest('#bolt-menu-button')) { view.refMenuOpen = !view.refMenuOpen; drawBoltMenu(); }
+      else if (event.target.closest('[data-bolt-reset]')) { view.refSort = 'avail'; view.refFilter = { avail: [], ratings: [], levels: [] }; drawBoltMenu(); drawBoltList(); }
+    });
   }
   // The day buttons and the day list above the calendar (both pages).
   $('#grid-nav').addEventListener('click', (event) => {
@@ -1047,11 +1223,22 @@ function main() {
     if (state) { view.f.state = view.f.state === state.dataset.state ? 'all' : state.dataset.state; render(); return; } // click the lit one again to show everything
     const filter = event.target.closest('[data-filter]');
     const boltRef = event.target.closest('[data-bolt-ref]');
-    const boltOfferButton = event.target.closest('[data-bolt-offer]');
-    if (boltRef) { if (event.detail < 2) armBolt(Number(boltRef.dataset.boltRef), { toggle: true }); return; } // a double click is handled below
-    if (event.target.closest('[data-bolt-live]')) { armBolt(view.bolt.ref.id, { live: true }); return; }
-    if (boltOfferButton) { boltOffer(Number(boltOfferButton.dataset.boltOffer), boltOfferButton); return; }
-    if (event.target.closest('[data-bolt-done]')) { view.bolt = null; render(); focusKey('mode-grid'); return; }
+    const boltAssignButton = event.target.closest('[data-bolt-assign]');
+    if (boltRef) { armBolt(Number(boltRef.dataset.boltRef), { toggle: true }); return; }
+    if (boltAssignButton) { boltAssign(Number(boltAssignButton.dataset.boltAssign), boltAssignButton); return; }
+    const removeX = event.target.closest('[data-remove-slot]');
+    if (removeX) { removeFromGame(Number(removeX.dataset.removeSlot), removeX); return; }
+    const publish = event.target.closest('[data-publish]');
+    if (publish) { publishAll(publish); return; }
+    const saveButton = event.target.closest('[data-save-draft]');
+    if (saveButton) { saveDraft(saveButton); return; }
+    if (event.target.closest('#drafts-button')) { if (view.draftsOpen) closeDrafts(); else { closePanel(); view.draftsOpen = true; drawDrafts(); } return; }
+    if (event.target.closest('[data-close-drafts]')) { closeDrafts(); const b = $('#drafts-button'); if (b) b.focus(); return; }
+    const openSaved = event.target.closest('[data-draft-open]');
+    if (openSaved) { openDraft(Number(openSaved.dataset.draftOpen), openSaved); return; }
+    const deleteSaved = event.target.closest('[data-draft-delete]');
+    if (deleteSaved) { deleteDraft(Number(deleteSaved.dataset.draftDelete), deleteSaved); return; }
+    if (view.draftsOpen && !event.target.closest('#drafts-panel')) closeDrafts(); // a click anywhere else closes the list
     const mode = event.target.closest('[data-mode]');
     if (mode) { view.mode = mode.dataset.mode; render(); focusKey(mode.dataset.key); return; }
     const assign = event.target.closest('[data-assign]');
@@ -1059,7 +1246,7 @@ function main() {
     const quick = event.target.closest('[data-quick]');
     const remove = event.target.closest('[data-remove-key]');
     const toggle = event.target.closest('#filters-toggle');
-    if (toggle) { if (view.panelOpen) closePanel(); else openPanel(); return; }
+    if (toggle) { if (view.panelOpen) closePanel(); else { if (view.draftsOpen) closeDrafts(); openPanel(); } return; }
     if (event.target.closest('[data-close-filters]')) { closePanel(); toggleFocus(); return; }
     if (view.panelOpen && !event.target.closest('#filter-panel')) closePanel(); // a click anywhere else closes the menu
     if (quick && !quick.closest('#date-pop')) { applyQuick(quick.dataset.quick); return; }

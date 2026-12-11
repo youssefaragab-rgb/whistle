@@ -1159,17 +1159,25 @@ test('suggested assignments fill the biggest games first with the best suitable 
   const keep = [pick(top.slots[0]), pick(small.slots[1])];
   const applied = await w.boss.post('/api/assign/apply', { picks: keep.map((p) => ({ slotId: p.slotId, userId: p.userId })) });
   assert.equal(applied.status, 200);
-  assert.deepEqual([applied.data.offered, applied.data.failed.length], [2, 0]);
+  assert.deepEqual([applied.data.drafted, applied.data.failed.length], [2, 0]);
   await tick();
-  assert.deepEqual(w.sent.map((m) => m.to).sort(), ['r100@example.com', 'r400@example.com']);
-  const games = (await w.boss.get('/api/games')).data.games.flatMap((g) => g.slots);
-  assert.equal(games.filter((s) => s.status === 'offered').length, 2, 'only what was kept');
+  assert.equal(w.sent.length, 0, 'nothing is sent until the assignments are published');
+  let games = (await w.boss.get('/api/games')).data.games.flatMap((g) => g.slots);
+  assert.equal(games.filter((s) => s.status !== 'open').length, 0, 'the slots are still open to everyone else');
+  assert.equal(games.filter((s) => s.draft).length, 2, 'only what was kept, waiting to be published');
 
-  // a second run no longer proposes the offered slots, and the same picks cannot be applied twice
+  // a second run no longer proposes the waiting slots
   const again = (await w.boss.post('/api/assign/suggest')).data;
   assert.ok(!again.picks.some((p) => keep.some((k) => k.slotId === p.slotId)));
+  const published = await w.boss.post('/api/drafts/publish');
+  assert.deepEqual([published.data.published, published.data.failed.length], [2, 0]);
+  await tick();
+  assert.deepEqual(w.sent.map((m) => m.to).sort(), ['r100@example.com', 'r400@example.com']);
+  games = (await w.boss.get('/api/games')).data.games.flatMap((g) => g.slots);
+  assert.equal(games.filter((s) => s.status === 'offered').length, 2, 'only what was kept');
+  assert.equal(games.filter((s) => s.draft).length, 0);
   const twice = await w.boss.post('/api/assign/apply', { picks: [{ slotId: keep[0].slotId, userId: keep[0].userId }] });
-  assert.equal(twice.data.offered, 0);
+  assert.equal(twice.data.drafted, 0);
   assert.match(twice.data.failed[0].error, /no longer open/);
   await w.close();
 });
@@ -1216,7 +1224,7 @@ test('suggestions are for assignors only and never reach another league', async 
   assert.deepEqual([theirs.picks.length, theirs.unrated, theirs.unfilled], [0, 0, 0], 'they see nothing of our games or referees');
   const ace = w.db.prepare(`SELECT id FROM users WHERE email = 'ace@example.com'`).get().id;
   const stolen = await boss2.post('/api/assign/apply', { picks: [{ slotId: open.id, userId: ace }] });
-  assert.equal(stolen.data.offered, 0, 'they cannot offer our slot');
+  assert.equal(stolen.data.drafted, 0, 'they cannot assign our slot');
   assert.equal(stolen.data.failed.length, 1);
   assert.equal((await w.boss.get('/api/games')).data.games[0].slots[0].status, 'open', 'our slot is untouched');
   const zed = admin.createUser(w.db, { leagueId: otherLeague, email: 'zed@example.com', name: 'Zed', role: 'referee', password: PASSWORD });
@@ -2068,5 +2076,111 @@ test('a shared referee\'s details are the same for every league and neither assi
     assert.deepEqual([row.phone, row.level], ['(916) 555-0111', 'Regional']);
     assert.equal((await boss.put(`/api/referees/${w.people.alex}`, { phone: '000' })).status, 403);
   }
+  await w.close();
+});
+
+test('assignments wait to be published: nobody is told, they count as busy, and publishing sends them all at once', async () => {
+  const w = await world();
+  const second = (await w.boss.post('/api/games', { home: 'A', away: 'B', date: '2026-12-05', start: 1020, venue: 'Cal Expo', field: 'Field 4', level: 'U15' })).data.game;
+  const slots = async () => (await w.boss.get('/api/games')).data.games.flatMap((g) => g.slots);
+
+  const one = await w.boss.post(`/api/slots/${w.slot(0).id}/draft`, { userId: w.people.alex });
+  assert.equal(one.status, 200);
+  assert.equal(one.data.slot.draft.ref.name, 'Alex M');
+  await tick();
+  assert.equal(w.sent.length, 0, 'no email yet');
+  const mine = (await slots()).find((s) => s.id === w.slot(0).id);
+  assert.deepEqual([mine.status, mine.ref, mine.draft.ref.id], ['open', null, w.people.alex], 'still open, with a waiting name');
+  // the referee sees nothing of it
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.get('/api/my/games')).data.games.length, 0);
+
+  // Alex already counts as busy: the 5:00 game overlaps the 4:30 one
+  const bolt = (await w.boss.get(`/api/referees/${w.people.alex}/bolt?date=2026-12-05`)).data.slots;
+  assert.ok(!bolt.some((s) => s.slotId === w.slot(0).id), 'the slot with a waiting name is not offered again');
+  assert.equal(bolt.find((s) => s.slotId === w.slot(1).id).reason, 'Already on this game');
+  assert.match(bolt.find((s) => s.gameId === second.id).reason, /Already on the/);
+  assert.equal((await w.boss.post(`/api/slots/${second.slots[0].id}/draft`, { userId: w.people.alex })).status, 409);
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(1).id}/draft`, { userId: w.people.alex })).status, 409, 'not twice on one game');
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(1).id}/draft`, { userId: w.people.dana })).status, 200);
+
+  // taking one off the list tells no one
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(1).id}/clear`)).data.draftRemoved, true);
+  assert.equal((await slots()).filter((s) => s.draft).length, 1);
+  await w.boss.post(`/api/slots/${w.slot(1).id}/draft`, { userId: w.people.dana });
+  await tick();
+  assert.equal(w.sent.length, 0);
+
+  const published = await w.boss.post('/api/drafts/publish');
+  assert.deepEqual([published.data.published, published.data.failed.length], [2, 0]);
+  await tick();
+  assert.deepEqual(w.sent.map((m) => m.to).sort(), ['alex@example.com', 'dana@example.com']);
+  const after = await slots();
+  assert.deepEqual(after.filter((s) => s.status === 'offered').length, 2);
+  assert.equal(after.filter((s) => s.draft).length, 0);
+  assert.equal((await w.boss.post('/api/drafts/publish')).status, 409, 'nothing left to publish');
+  assert.equal((await alex.get('/api/my/games')).data.games.length, 1, 'now Alex sees it');
+  await w.close();
+});
+
+test('drafts can be saved with a name, opened again and deleted', async () => {
+  const w = await world();
+  assert.equal((await w.boss.post('/api/drafts', { name: 'Empty' })).status, 409, 'nothing to save');
+  await w.boss.post(`/api/slots/${w.slot(0).id}/draft`, { userId: w.people.alex });
+  assert.equal((await w.boss.post('/api/drafts', { name: '   ' })).status, 400);
+  const saved = await w.boss.post('/api/drafts', { name: 'Saturday plan' });
+  assert.equal(saved.status, 201);
+  assert.deepEqual([saved.data.draft.name, saved.data.draft.count], ['Saturday plan', 1]);
+  assert.equal(typeof saved.data.draft.createdAt, 'number', 'saved with the date and time');
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots.filter((s) => s.draft).length, 0, 'the calendar is clear after saving');
+  const list = (await w.boss.get('/api/drafts')).data;
+  assert.deepEqual([list.pending, list.drafts.length], [0, 1]);
+
+  // something waiting already: opening needs to say replace
+  await w.boss.post(`/api/slots/${w.slot(2).id}/draft`, { userId: w.people.dana });
+  assert.equal((await w.boss.post(`/api/drafts/${saved.data.draft.id}/open`)).status, 409);
+  const opened = await w.boss.post(`/api/drafts/${saved.data.draft.id}/open`, { replace: true });
+  assert.deepEqual([opened.data.loaded, opened.data.skipped], [1, 0]);
+  const now = (await w.boss.get('/api/games')).data.games[0].slots;
+  assert.deepEqual(now.map((s) => s.draft && s.draft.ref.id), [w.people.alex, null, null], 'the old waiting list was replaced');
+  assert.equal((await w.boss.get('/api/drafts')).data.drafts.length, 0, 'opening takes it off the saved list');
+
+  // a pick that is no longer possible is skipped
+  await w.boss.post('/api/drafts', { name: 'Again' });
+  await w.boss.put(`/api/referees/${w.people.alex}`, { name: 'Alex M', rating: 100 });
+  const alexApi = await w.login('alex@example.com');
+  await alexApi.put('/api/availability/2026-12-05', { status: 'out' });
+  const skipped = await w.boss.post(`/api/drafts/${(await w.boss.get('/api/drafts')).data.drafts[0].id}/open`);
+  assert.deepEqual([skipped.data.loaded, skipped.data.skipped], [0, 1]);
+
+  await w.boss.post(`/api/slots/${w.slot(0).id}/draft`, { userId: w.people.dana });
+  const keep = (await w.boss.post('/api/drafts', { name: 'Throwaway' })).data.draft;
+  assert.equal((await w.boss.del(`/api/drafts/${keep.id}`)).status, 200);
+  assert.equal((await w.boss.del(`/api/drafts/${keep.id}`)).status, 404);
+  await w.close();
+});
+
+test('assignments waiting to be published and saved drafts never reach another league or a referee', async () => {
+  const w = await world();
+  await w.boss.post(`/api/slots/${w.slot(0).id}/draft`, { userId: w.people.alex });
+  const saved = (await w.boss.post('/api/drafts', { name: 'Ours' })).data.draft;
+  await w.boss.post(`/api/slots/${w.slot(1).id}/draft`, { userId: w.people.dana });
+  const alex = await w.login('alex@example.com');
+  for (const [method, url] of [['post', `/api/slots/${w.slot(0).id}/draft`], ['post', '/api/drafts/publish'], ['get', '/api/drafts'], ['post', '/api/drafts'], ['post', `/api/drafts/${saved.id}/open`], ['del', `/api/drafts/${saved.id}`]]) {
+    assert.equal((await alex[method](url, ...(method === 'del' || method === 'get' ? [] : [{ userId: w.people.alex, name: 'x' }]))).status, 403, `${method} ${url}`);
+  }
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss3@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const zed = admin.createUser(w.db, { leagueId: otherLeague, email: 'zed3@example.com', name: 'Zed', role: 'referee', password: PASSWORD });
+  const boss3 = await w.login('boss3@example.com');
+  assert.equal((await boss3.post(`/api/slots/${w.slot(2).id}/draft`, { userId: zed })).status, 404, 'cannot draft onto our game');
+  assert.equal((await w.boss.post(`/api/slots/${w.slot(2).id}/draft`, { userId: zed })).status, 404, 'we cannot use their referee');
+  assert.deepEqual((await boss3.get('/api/drafts')).data, { pending: 0, drafts: [] });
+  assert.equal((await boss3.post(`/api/drafts/${saved.id}/open`)).status, 404);
+  assert.equal((await boss3.del(`/api/drafts/${saved.id}`)).status, 404);
+  assert.equal((await boss3.post('/api/drafts/publish')).status, 409, 'they have nothing waiting, and ours stays untouched');
+  assert.equal((await boss3.post(`/api/slots/${w.slot(1).id}/clear`)).status, 404);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[1].draft.ref.id, w.people.dana);
+  assert.equal((await w.boss.get('/api/drafts')).data.drafts.length, 1);
   await w.close();
 });

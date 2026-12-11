@@ -183,6 +183,25 @@ const MIGRATIONS = [
   `ALTER TABLE games ADD COLUMN division TEXT NOT NULL DEFAULT '';`,
   // 14: a game can be marked cancelled. It stays on the schedule but stops counting as open work or as a clash.
   `ALTER TABLE games ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;`,
+  // 15: assignments waiting to be published (the referee is not told until the assignor publishes), and drafts the assignor saved by name.
+  `CREATE TABLE pending_assignments (
+     slot_id INTEGER PRIMARY KEY REFERENCES slots(id) ON DELETE CASCADE,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     user_id INTEGER NOT NULL REFERENCES users(id),
+     created_by INTEGER NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE INDEX pending_by_league ON pending_assignments (league_id);
+   CREATE INDEX pending_by_user ON pending_assignments (user_id);
+   CREATE TABLE saved_drafts (
+     id INTEGER PRIMARY KEY,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     name TEXT NOT NULL,
+     picks TEXT NOT NULL,
+     created_by INTEGER NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE INDEX saved_drafts_by_league ON saved_drafts (league_id);`,
 ];
 
 function open(file) {

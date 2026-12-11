@@ -148,3 +148,38 @@ async function busy(button, task) {
   if (button) button.disabled = true;
   try { return await task(); } finally { if (button) button.disabled = false; }
 }
+
+/* ---------- Pop-up in the middle of the screen (everything behind it is dimmed) ---------- */
+// askConfirm: a question with a Cancel and a confirm button. askText: the same with a box to type in.
+// Both answer a promise: confirm gives true (or the typed text), Cancel, Escape or a click outside gives null.
+function centerDialog({ title, message = '', detail = '', field = null, confirmText, danger = false }) {
+  return new Promise((resolve) => {
+    const box = document.createElement('dialog');
+    box.className = 'confirm';
+    box.setAttribute('aria-labelledby', 'confirm-title');
+    box.innerHTML = `<form method="dialog" class="confirm-inner" novalidate>
+      <h2 id="confirm-title">${esc(title)}</h2>
+      ${message ? `<p class="confirm-message">${esc(message)}</p>` : ''}${detail ? `<p class="caption">${esc(detail)}</p>` : ''}
+      ${field ? `<label class="field" for="confirm-field">${esc(field.label)}<input class="input" id="confirm-field" type="text" maxlength="${field.max || 80}" value="${esc(field.value || '')}" placeholder="${esc(field.placeholder || '')}" autocomplete="off"></label>
+        <p class="caption" id="confirm-error" role="alert" hidden></p>` : ''}
+      <div class="confirm-actions"><button type="button" class="btn btn-secondary" data-cancel>Cancel</button><button type="submit" class="btn ${danger ? 'btn-cta' : 'btn-primary'}" data-ok>${esc(confirmText)}</button></div></form>`;
+    document.body.appendChild(box);
+    let answer = null;
+    const input = box.querySelector('#confirm-field');
+    box.querySelector('[data-cancel]').addEventListener('click', () => box.close());
+    box.querySelector('form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (input) {
+        if (!input.value.trim()) { const e = box.querySelector('#confirm-error'); e.textContent = `${field.label} is required.`; e.hidden = false; input.focus(); return; }
+        answer = input.value.trim();
+      } else answer = true;
+      box.close();
+    });
+    box.addEventListener('click', (event) => { if (event.target === box) box.close(); });
+    box.addEventListener('close', () => { box.remove(); resolve(answer); });
+    box.showModal();
+    (input || box.querySelector('[data-cancel]')).focus();
+  });
+}
+const askConfirm = (title, message, options = {}) => centerDialog({ title, message, ...options });
+const askText = (title, message, field, options = {}) => centerDialog({ title, message, field, ...options });

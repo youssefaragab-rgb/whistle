@@ -585,3 +585,55 @@ dialog.review { position: fixed; inset: 0; width: 100%; height: 100%; max-width:
 
 /* Page content sits inward from the screen edges: 7.5% of the width on each side (computer screens; phones keep their small margins). */
 @media (min-width: 1100px) { main { padding-left: 7.5%; padding-right: 7.5%; } }
+
+/* ---------- Assign page: waiting to be published, saved drafts, the referee panel ---------- */
+.top-row .filter-row { flex: 0 0 100%; }
+.filter-row .grid-nav { margin-left: auto; }
+.filter:disabled, .filter:disabled:hover { border-color: var(--border); background: var(--surface-300); color: var(--ink-muted); opacity: .55; cursor: not-allowed; }
+.drafts-button .badge { margin-left: 2px; }
+.drafts-popover { width: min(560px, 100%); }
+.drafts-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.draft-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-100); }
+.draft-row .grow { display: flex; flex-direction: column; min-width: 0; }
+.draft-row strong { overflow-wrap: anywhere; }
+.publish-bar { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.day-heading:has(.publish-bar) { align-items: center; }
+
+/* A referee waiting to be published: dashed blue, with a small tag. The x takes them off. */
+.gslot-draft { border-style: dashed; border-color: var(--brand); background: var(--brand-tint); }
+.draft-tag { flex: none; padding: 0 5px; border-radius: var(--radius-pill); background: var(--brand); color: var(--on-brand); font-size: 9px; line-height: 13px; font-weight: 700; white-space: nowrap; }
+.slot-who-name { min-width: 0; display: inline-flex; align-items: center; gap: 2px; }
+.slot-x { position: relative; flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--ink-muted); cursor: pointer; }
+.slot-x::after { content: ''; position: absolute; inset: -10px; } /* a big enough area to tap */
+.slot-x .icon { width: 10px; height: 10px; }
+.slot-x:hover { background: var(--accent); color: var(--on-accent); }
+
+/* When a referee is picked, games they cannot work are reddened (the coral of the availability calendar). */
+.gcard.is-na { border-color: var(--avail-out-line); background: var(--avail-out); }
+.gcard.is-na .gslot { border-color: var(--avail-out-line); background: transparent; }
+.gslot-na .gslot-why { color: var(--danger); }
+
+/* The pop-up in the middle of the screen: asks before anything is removed, published or saved. */
+dialog.confirm { width: min(440px, calc(100% - 32px)); padding: 0; border: 0; border-radius: var(--radius-lg); background: var(--surface-200); color: var(--ink); box-shadow: var(--shadow-sheet); }
+dialog.confirm::backdrop { background: color-mix(in srgb, var(--nav) 55%, transparent); }
+.confirm-inner { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-5); }
+.confirm-inner h2 { margin: 0; }
+.confirm-message { margin: 0; font-size: 16px; font-weight: 600; }
+.confirm-inner .caption { margin: 0; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
+
+/* The referee panel: wide enough for its search boxes, with Filter or Sort under the search. */
+.bolt-panel { width: 288px; gap: var(--space-3); padding: var(--space-3); }
+.bolt-panel .input { width: 100%; }
+.bolt-panel .search { width: 100%; }
+.bolt-panel .caption { margin: 0; }
+.bolt-sort { width: 100%; justify-content: center; }
+.bolt-sort .badge { margin-left: 2px; }
+.bolt-menu { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-100); }
+.bolt-menu[hidden] { display: none; }
+.bolt-group { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; border: 0; min-width: 0; }
+.bolt-group legend { padding: 0; margin-bottom: var(--space-1); font-size: 13px; font-weight: 700; }
+.bolt-group .check { font-size: 13px; }
+.bolt-panel > * { flex: none; }
+.bolt-panel select.input, .bolt-panel .search .input, .bolt-sort { min-height: 44px; }
+.bolt-panel .bolt-list { flex: none; }

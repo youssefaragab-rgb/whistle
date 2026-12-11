@@ -70,8 +70,11 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   const GAME_JOINS = 'JOIN leagues l ON l.id = g.league_id LEFT JOIN presets p ON p.id = g.preset_id';
   const gameById = (gameId) => db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.id = ?`).get(gameId);
   const feesOf = (game) => ({ CR: game.fee_cr, AR1: game.fee_ar1, AR2: game.fee_ar2 });
+  // Assignments waiting to be published count too: the referee is already spoken for, even though they have not been told yet.
   const heldGames = (userId) => db.prepare(`SELECT ${GAME_COLUMNS} FROM slots s JOIN games g ON g.id = s.game_id ${GAME_JOINS}
-    WHERE s.user_id = ? AND s.status IN ('offered', 'confirmed') AND g.cancelled = 0`).all(userId);
+    WHERE s.user_id = ? AND s.status IN ('offered', 'confirmed') AND g.cancelled = 0`).all(userId)
+    .concat(db.prepare(`SELECT ${GAME_COLUMNS} FROM pending_assignments pa JOIN slots s ON s.id = pa.slot_id JOIN games g ON g.id = s.game_id ${GAME_JOINS}
+    WHERE pa.user_id = ? AND g.cancelled = 0`).all(userId));
   // The league's own game length and pay (used by games with no preset), set by its assignor.
   const settingsFor = (leagueId) => {
     const row = db.prepare('SELECT game_length_min, fee_cr, fee_ar1, fee_ar2, arrive_early_min FROM leagues WHERE id = ?').get(leagueId);
@@ -139,8 +142,9 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   // Builds the games a person is allowed to see, with each slot's referee and any clash.
   function gamesView(leagueId, { onlyUserId = null } = {}) {
     const games = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? ORDER BY g.date, g.start_min, g.id`).all(leagueId);
-    const slots = db.prepare(`SELECT s.*, u.name AS ref_name FROM slots s JOIN games g ON g.id = s.game_id
-      LEFT JOIN users u ON u.id = s.user_id WHERE g.league_id = ? ORDER BY s.game_id, ${ROLE_ORDER}`).all(leagueId);
+    const slots = db.prepare(`SELECT s.*, u.name AS ref_name, pa.user_id AS draft_user_id, pu.name AS draft_name FROM slots s JOIN games g ON g.id = s.game_id
+      LEFT JOIN users u ON u.id = s.user_id LEFT JOIN pending_assignments pa ON pa.slot_id = s.id LEFT JOIN users pu ON pu.id = pa.user_id
+      WHERE g.league_id = ? ORDER BY s.game_id, ${ROLE_ORDER}`).all(leagueId);
     const held = new Map();
     const open = (userId) => {
       if (!held.has(userId)) held.set(userId, heldGames(userId));
@@ -161,7 +165,9 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
             ? blockerFor(s.user_id, game, open(s.user_id)) : '';
           const fees = feesOf(game);
           return { id: s.id, role: s.role, status: s.status, fee: s.status === 'open' ? fees[s.role] : (s.fee ?? fees[s.role]), conflict,
-            ref: s.user_id ? { id: s.user_id, name: s.ref_name } : null };
+            ref: s.user_id ? { id: s.user_id, name: s.ref_name } : null,
+            // Waiting to be published: only the assignor ever sees this.
+            draft: s.draft_user_id && !onlyUserId ? { ref: { id: s.draft_user_id, name: s.draft_name } } : null };
         }),
       });
     }
@@ -601,6 +607,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     }
     transaction(db, () => {
       db.prepare('UPDATE memberships SET active = 0 WHERE user_id = ? AND league_id = ?').run(person.id, user.league_id);
+      db.prepare('DELETE FROM pending_assignments WHERE user_id = ? AND league_id = ?').run(person.id, user.league_id);
       // Only when no other league still works with them are they signed out.
       if (!db.prepare('SELECT 1 FROM memberships WHERE user_id = ? AND active = 1').get(person.id)) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(person.id);
@@ -904,7 +911,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const game = gameById(slot.game_id);
     const level = rules.parseLevel(game.level);
     const people = db.prepare(`SELECT u.id, u.name, u.level, m.rating, u.address, u.lat, u.lng, u.geo_address FROM ${REF_FROM} WHERE m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1
-      AND u.id NOT IN (SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL AND id <> ?)`).all(user.league_id, game.id, slot.id);
+      AND u.id NOT IN (SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL AND id <> ?)
+      AND u.id NOT IN (SELECT pa.user_id FROM pending_assignments pa JOIN slots ps ON ps.id = pa.slot_id WHERE ps.game_id = ? AND pa.slot_id <> ?)`).all(user.league_id, game.id, slot.id, game.id, slot.id);
     const park = venueSpot(user.league_id, game.venue);
     const candidates = people.map(({ address, lat, lng, geo_address: geoAddress, ...person }) => {
       const held = heldGames(person.id);
@@ -950,12 +958,12 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const games = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? AND g.date = ? AND g.cancelled = 0 ORDER BY g.start_min, g.id`).all(user.league_id, date);
     const slots = [];
     for (const game of games) {
-      const rows = db.prepare('SELECT s.id, s.role, s.status, s.user_id FROM slots s WHERE s.game_id = ? ORDER BY ' + ROLE_ORDER).all(game.id);
-      const alreadyHere = rows.some((r) => r.user_id === person.id);
+      const rows = db.prepare('SELECT s.id, s.role, s.status, s.user_id, pa.user_id AS draft_user_id FROM slots s LEFT JOIN pending_assignments pa ON pa.slot_id = s.id WHERE s.game_id = ? ORDER BY ' + ROLE_ORDER).all(game.id);
+      const alreadyHere = rows.some((r) => r.user_id === person.id || r.draft_user_id === person.id);
       const level = rules.parseLevel(game.level);
       const miles = milesBetween(venueSpot(user.league_id, game.venue), home);
       const clash = alreadyHere ? 'Already on this game' : blockerFor(person.id, game, held);
-      for (const row of rows.filter((r) => r.status === 'open')) {
+      for (const row of rows.filter((r) => r.status === 'open' && !r.draft_user_id)) {
         slots.push({ slotId: row.id, gameId: game.id, role: row.role, fit: person.rating ? rules.fitFor(person.rating, row.role, level) : 'unrated',
           reason: clash, miles, travel: rules.travelMinutes(miles) });
       }
@@ -975,6 +983,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     }
     const reason = whyBlocked(target.id, game);
     if (reason) throw new HttpError(409, `${target.name} cannot take this game: ${reason}.`);
+    db.prepare('DELETE FROM pending_assignments WHERE slot_id = ?').run(slot.id); // no longer waiting: it is going out now
     changeSlot(slot, actor.id, target.id, 'offered');
     if (slot.user_id && slot.user_id !== target.id) tellUnassigned(slot, actor); // replacing someone: the previous referee is told
     // Tell the referee by email. A failed email never stops the offer, and the offer is also waiting on their Home page.
@@ -1051,8 +1060,9 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const unfilled = [];
     for (const group of ordered) {
       for (const { game, level } of group.items) {
-        const slots = db.prepare(`SELECT * FROM slots WHERE game_id = ? AND status = 'open'`).all(game.id).sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
-        const onGame = new Set(db.prepare('SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL').all(game.id).map((r) => r.user_id));
+        const slots = db.prepare(`SELECT * FROM slots WHERE game_id = ? AND status = 'open' AND id NOT IN (SELECT slot_id FROM pending_assignments)`).all(game.id).sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
+        const onGame = new Set(db.prepare('SELECT user_id FROM slots WHERE game_id = ? AND user_id IS NOT NULL').all(game.id).map((r) => r.user_id)
+          .concat(db.prepare('SELECT pa.user_id FROM pending_assignments pa JOIN slots s ON s.id = pa.slot_id WHERE s.game_id = ?').all(game.id).map((r) => r.user_id)));
         const park = venueSpot(user.league_id, game.venue);
         for (const slot of slots) {
           const options = referees.filter((r) => !onGame.has(r.id))
@@ -1083,12 +1093,36 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     return { picks, unfilled: unfilled.length, unrated };
   });
 
-  // Offers the picks the assignor kept. Each one goes through the same rules as a normal offer, so a pick that is no longer
-  // possible (someone's availability changed) is reported and the rest still go through.
+  /* ---------- assignments waiting to be published, and saved drafts (assignor) ---------- */
+  // Choosing a referee for a slot does not tell them. It is saved as "to be published" until the assignor publishes everything at once.
+  // The same rules as an offer apply, and a referee waiting to be published already counts as busy, so nobody is double-booked.
+  function makeDraft(slotId, refereeId, actor) {
+    const slot = slotForLeague(slotId, actor.league_id);
+    const game = gameById(slot.game_id);
+    if (game.cancelled) throw new HttpError(409, 'This game is cancelled. Uncancel it before assigning anyone.');
+    const target = db.prepare(`SELECT u.id, u.name FROM ${REF_FROM} WHERE u.id = ? AND m.league_id = ? AND u.role = 'referee' AND m.active = 1 AND u.active = 1`).get(refereeId, actor.league_id);
+    if (!target) throw new HttpError(404, 'That referee was not found.');
+    const onGame = db.prepare('SELECT 1 FROM slots WHERE game_id = ? AND user_id = ? AND id <> ?').get(game.id, target.id, slot.id)
+      || db.prepare('SELECT 1 FROM pending_assignments pa JOIN slots s ON s.id = pa.slot_id WHERE s.game_id = ? AND pa.user_id = ? AND s.id <> ?').get(game.id, target.id, slot.id);
+    if (onGame || slot.user_id === target.id) throw new HttpError(409, `${target.name} is already on this game.`);
+    const reason = whyBlocked(target.id, game);
+    if (reason) throw new HttpError(409, `${target.name} cannot take this game: ${reason}.`);
+    db.prepare(`INSERT INTO pending_assignments (slot_id, league_id, user_id, created_by, created_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(slot_id) DO UPDATE SET user_id = excluded.user_id, created_by = excluded.created_by, created_at = excluded.created_at`)
+      .run(slot.id, actor.league_id, target.id, actor.id, now());
+    return { slot: { id: slot.id, draft: { ref: { id: target.id, name: target.name } } } };
+  }
+  const pendingCount = (leagueId) => db.prepare('SELECT COUNT(*) AS n FROM pending_assignments WHERE league_id = ?').get(leagueId).n;
+
+  route('POST', '/api/slots/:id/draft', 'assignor', async ({ params, body, user }) =>
+    makeDraft(id(params.id), whole(body.userId, 'Referee', { min: 1, max: 1e9 }), user));
+
+  // Saves what the Suggest assignments list kept as "to be published". Each pick goes through the same rules as a normal assignment,
+  // so one that is no longer possible is reported and the rest still go through.
   route('POST', '/api/assign/apply', 'assignor', async ({ body, user }) => {
     const picks = body.picks;
-    if (!Array.isArray(picks) || !picks.length || picks.length > 300) throw new HttpError(400, 'Choose between 1 and 300 offers.');
-    const offered = [];
+    if (!Array.isArray(picks) || !picks.length || picks.length > 300) throw new HttpError(400, 'Choose between 1 and 300 assignments.');
+    const drafted = [];
     const failed = [];
     for (const pick of picks) {
       const slotId = whole(pick && pick.slotId, 'Slot', { min: 1, max: 1e12 });
@@ -1096,18 +1130,97 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       try {
         const slot = slotForLeague(slotId, user.league_id);
         if (slot.status !== 'open') throw new HttpError(409, 'That slot is no longer open.');
-        makeOffer(slotId, userId, user);
-        offered.push(slotId);
+        makeDraft(slotId, userId, user);
+        drafted.push(slotId);
       } catch (error) {
         if (!(error instanceof HttpError)) throw error;
         failed.push({ slotId, error: error.message });
       }
     }
-    return { offered: offered.length, failed };
+    return { drafted: drafted.length, failed };
+  });
+
+  // Sends every waiting assignment out at once: each referee gets their offer (and email) now. One that is no longer possible
+  // (someone's availability changed since) is dropped and reported; the rest still go out.
+  route('POST', '/api/drafts/publish', 'assignor', async ({ user }) => {
+    const rows = db.prepare(`SELECT pa.slot_id, pa.user_id, u.name FROM pending_assignments pa JOIN users u ON u.id = pa.user_id
+      WHERE pa.league_id = ? ORDER BY pa.created_at, pa.slot_id`).all(user.league_id);
+    if (!rows.length) throw new HttpError(409, 'There are no assignments waiting to be published.');
+    let published = 0;
+    const failed = [];
+    for (const row of rows) {
+      db.prepare('DELETE FROM pending_assignments WHERE slot_id = ?').run(row.slot_id);
+      try {
+        makeOffer(row.slot_id, row.user_id, user);
+        published += 1;
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        failed.push({ slotId: row.slot_id, name: row.name, error: error.message });
+      }
+    }
+    return { published, failed };
+  });
+
+  const draftView = (d) => ({ id: d.id, name: d.name, createdAt: d.created_at, count: JSON.parse(d.picks).length });
+  route('GET', '/api/drafts', 'assignor', async ({ user }) => ({
+    pending: pendingCount(user.league_id),
+    drafts: db.prepare('SELECT * FROM saved_drafts WHERE league_id = ? ORDER BY created_at DESC, id DESC').all(user.league_id).map(draftView),
+  }));
+
+  // Puts the waiting assignments away under a name (the calendar is then clear), with the date and time it was saved.
+  route('POST', '/api/drafts', 'assignor', async ({ body, user }) => {
+    const name = text(body.name, 'Name', { max: 80 });
+    const picks = db.prepare('SELECT slot_id AS slotId, user_id AS userId FROM pending_assignments WHERE league_id = ? ORDER BY created_at, slot_id').all(user.league_id);
+    if (!picks.length) throw new HttpError(409, 'There are no assignments waiting to be published.');
+    let saved;
+    transaction(db, () => {
+      const info = db.prepare('INSERT INTO saved_drafts (league_id, name, picks, created_by, created_at) VALUES (?, ?, ?, ?, ?)').run(user.league_id, name, JSON.stringify(picks), user.id, now());
+      db.prepare('DELETE FROM pending_assignments WHERE league_id = ?').run(user.league_id);
+      saved = db.prepare('SELECT * FROM saved_drafts WHERE id = ?').get(Number(info.lastInsertRowid));
+    });
+    return { status: 201, data: { draft: draftView(saved) } };
+  });
+
+  const draftInLeague = (draftId, leagueId) => {
+    const row = db.prepare('SELECT * FROM saved_drafts WHERE id = ? AND league_id = ?').get(id(draftId), leagueId);
+    if (!row) throw new HttpError(404, 'That draft was not found.');
+    return row;
+  };
+  // Brings a saved draft back onto the calendar as waiting assignments (and takes it off the saved list). Anything waiting already
+  // is only replaced if the page says so. A pick that is no longer possible is skipped and counted.
+  route('POST', '/api/drafts/:id/open', 'assignor', async ({ params, body, user }) => {
+    const draft = draftInLeague(params.id, user.league_id);
+    if (pendingCount(user.league_id) && body.replace !== true) throw new HttpError(409, 'Assignments are already waiting to be published. Publish or save them first, or replace them.');
+    let loaded = 0;
+    let skipped = 0;
+    transaction(db, () => {
+      db.prepare('DELETE FROM pending_assignments WHERE league_id = ?').run(user.league_id);
+      for (const pick of JSON.parse(draft.picks)) {
+        try {
+          makeDraft(pick.slotId, pick.userId, user);
+          loaded += 1;
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          skipped += 1;
+        }
+      }
+      db.prepare('DELETE FROM saved_drafts WHERE id = ?').run(draft.id);
+    });
+    return { loaded, skipped, name: draft.name };
+  });
+
+  route('DELETE', '/api/drafts/:id', 'assignor', async ({ params, user }) => {
+    const draft = draftInLeague(params.id, user.league_id);
+    db.prepare('DELETE FROM saved_drafts WHERE id = ?').run(draft.id);
+    return { deleted: true };
   });
 
   route('POST', '/api/slots/:id/clear', 'assignor', async ({ params, user }) => {
     const slot = slotForLeague(id(params.id), user.league_id);
+    // A referee who is only waiting to be published is simply taken off the list; nobody was told, so nobody is emailed.
+    if (db.prepare('DELETE FROM pending_assignments WHERE slot_id = ?').run(slot.id).changes) {
+      return { slot: { id: slot.id, status: slot.status, ref: null, draft: null }, draftRemoved: true };
+    }
     changeSlot(slot, user.id, null, 'open');
     tellUnassigned(slot, user);
     return { slot: { id: slot.id, status: 'open', ref: null } };
