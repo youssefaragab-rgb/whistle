@@ -5,7 +5,7 @@ const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['con
 const asked = new URLSearchParams(location.search).get('show');
 // Games page filters start on Future; the Assign page shows every game.
 const freshFilters = () => { const f = Filters.newGameFilters(); if (!ASSIGN) f.when = 'future'; return f; };
-const view = { selected: new Set(), hideEmpty: false, venueNames: [], dateOpen: false, month: '', anchor: '', mode: ASSIGN ? 'grid' : 'list', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', hideStretch: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: freshFilters(), panelOpen: false };
+const view = { selected: new Set(), hideEmpty: false, venueNames: [], dateOpen: false, month: '', anchor: '', mode: ASSIGN ? 'grid' : 'sheet', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', hideStretch: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: freshFilters(), panelOpen: false };
 view.f.status = FILTERS.some(([key]) => key === asked) ? asked : 'all';
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
@@ -296,9 +296,8 @@ function applySelection() {
   bar.hidden = n === 0;
   if (!n) return;
   bar.innerHTML = `<strong class="num">${n} selected</strong>
-    <button type="button" class="btn" data-bar-edit ${n === 1 ? '' : 'disabled'} title="${n === 1 ? 'Edit this game' : 'Pick one game to edit. Editing several at once is coming soon.'}">${icon('gear')}Edit${n === 1 ? '' : ' (one at a time)'}</button>
-    <button type="button" class="btn" data-bar-download>${icon('file')}Download</button>
-    <button type="button" class="btn" data-bar-clear>Clear</button>`;
+    <button type="button" class="btn" data-bar-edit title="${n === 1 ? 'Edit this game' : `Change the time or venue of all ${n} games`}">${icon('gear')}${n === 1 ? 'Edit' : `Edit ${n} games`}</button>
+    <button type="button" class="btn" data-bar-download>${icon('file')}Download</button>`;
 }
 function toggleSelect(id) {
   if (view.selected.has(id)) view.selected.delete(id); else view.selected.add(id);
@@ -569,6 +568,91 @@ function openGameForm(game = null) {
   }
 }
 const openNewGame = () => openGameForm();
+
+/* ---------- changing several games at once ---------- */
+// Step 1 (a side sheet): how far to move the games, and/or which venue they all go to. Step 2 (a full page): every game as a spreadsheet,
+// the old time or place in red with an arrow to the new one. Nothing is saved until Apply changes.
+let batchDraft = { amount: '', unit: '60', dir: '1', venue: '', field: '' };
+function openBatch() {
+  const ids = view.games.filter((g) => view.selected.has(g.id)).map((g) => g.id);
+  const parks = [...new Set([...view.venueNames, ...view.games.map((g) => g.venue)])].sort((a, b) => a.localeCompare(b));
+  const d = batchDraft;
+  const sel = (value, now) => (value === now ? ' selected' : '');
+  const sheet = openSheet(`Edit ${ids.length} games`, 'Move them earlier or later, send them all to one venue, or both. You see every change before anything is saved.', `
+    <form class="stack grow" novalidate>
+      <fieldset class="batch-group"><legend>Move the start time</legend>
+        <div class="batch-row">
+          <label class="field" for="b-amount">By<input class="input" id="b-amount" name="amount" type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${esc(d.amount)}"></label>
+          <label class="field" for="b-unit">Unit<select class="input" id="b-unit" name="unit"><option value="1"${sel('1', d.unit)}>minutes</option><option value="60"${sel('60', d.unit)}>hours</option><option value="1440"${sel('1440', d.unit)}>days</option></select></label>
+          <label class="field" for="b-dir">Which way<select class="input" id="b-dir" name="dir"><option value="1"${sel('1', d.dir)}>later</option><option value="-1"${sel('-1', d.dir)}>earlier</option></select></label>
+        </div>
+        <p class="caption">Leave blank to keep every start time. Past midnight moves a game to the next day.</p></fieldset>
+      <fieldset class="batch-group"><legend>Change the venue</legend>
+        <label class="field" for="b-venue">New venue for all ${ids.length} games<input class="input" id="b-venue" name="venue" list="b-parks" maxlength="60" autocomplete="off" placeholder="Leave blank to keep each game's venue" value="${esc(d.venue)}"></label>
+        <datalist id="b-parks">${parks.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+        <label class="field" for="b-field">New field (optional)<input class="input" id="b-field" name="field" maxlength="20" placeholder="Leave blank to keep each game's field" value="${esc(d.field)}"></label>
+        <p class="caption">Games at different venues all go to this one.</p></fieldset>
+      <p class="error" id="form-error" role="alert"></p>
+      <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button type="submit" class="btn btn-cta btn-block">Next</button></div>
+    </form>`);
+  sheet.onclick = null;
+  sheet.onchange = null;
+  $('form', sheet).addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const v = Object.fromEntries(new FormData(event.target));
+    batchDraft = { amount: v.amount, unit: v.unit, dir: v.dir, venue: v.venue.trim(), field: v.field.trim() };
+    const shiftMinutes = v.amount === '' ? 0 : Math.round(Number(v.amount) * Number(v.unit) * Number(v.dir));
+    if (!Number.isFinite(shiftMinutes)) { $('#form-error', sheet).textContent = 'Enter how far to move the games as a number.'; return; }
+    const payload = { gameIds: ids, shiftMinutes, venue: batchDraft.venue, field: batchDraft.field };
+    await busy($('[type=submit]', sheet), async () => {
+      let data;
+      try { data = await api.post('/api/games/batch', { ...payload, preview: true }); } catch (error) { $('#form-error', sheet).textContent = error.message; return; }
+      openReview(payload, data, sheet);
+    });
+  });
+}
+
+function openReview(payload, data, sheet) {
+  let box = document.getElementById('review');
+  if (!box) {
+    box = document.createElement('dialog');
+    box.id = 'review';
+    box.className = 'review';
+    box.setAttribute('aria-labelledby', 'review-title');
+    document.body.appendChild(box);
+  }
+  const byId = new Map(view.games.map((g) => [g.id, g]));
+  const when = (x) => `${dayText(x.date)} ${clock(x.start)}`;
+  const where = (x) => [x.venue, x.field].filter(Boolean).join(' · ') || '—';
+  // Unchanged text is plain; changed text shows the old value in red, an arrow, then the new value.
+  const diff = (a, b) => (a === b ? esc(a) : `<span class="was">${esc(a)}</span> <span aria-hidden="true">→</span><span class="sr-only"> changed to </span> <strong>${esc(b)}</strong>`);
+  const changed = data.changes.filter((c) => when(c.before) !== when(c.after) || where(c.before) !== where(c.after)).length;
+  box.innerHTML = `<div class="review-inner">
+    <header class="review-head"><div><h2 id="review-title">Review ${data.changes.length} games</h2>
+      <p class="muted">${changed} ${changed === 1 ? 'game changes' : 'games change'}. ${data.emails ? `${data.emails} ${data.emails === 1 ? 'referee is' : 'referees are'} emailed about it.` : 'No referees are on the changed games, so no emails go out.'} Old times and places are in red. Nothing is saved until you apply.</p></div>
+      <div class="row"><button type="button" class="btn btn-secondary" data-review-back>Back</button><button type="button" class="btn btn-cta" data-review-apply>Apply changes</button></div></header>
+    <p class="error" id="review-error" role="alert"></p>
+    <div class="sheet-wrap" tabindex="0" role="region" aria-label="Games with their changes"><table class="games-table">
+      <thead><tr>${SHEET_HEAD.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead>
+      <tbody>${data.changes.map((c) => { const g = byId.get(c.id); return `<tr>
+        <td class="num">#${g.id}</td><td class="num">${diff(when(c.before), when(c.after))}</td><td>${esc(ageLevel(g))}</td><td>${diff(where(c.before), where(c.after))}</td>
+        <td>${esc(teams(g))}${cancelledTag(g)}</td><td><ul class="officials">${g.slots.map((s) => `<li><span class="slot-role">${s.role}</span> ${s.ref ? esc(s.ref.name) : '<span class="muted">Open</span>'}</li>`).join('')}</ul></td></tr>`; }).join('')}</tbody></table></div></div>`;
+  box.onclick = async (event) => {
+    if (event.target.closest('[data-review-back]')) { box.close(); return; }
+    const apply = event.target.closest('[data-review-apply]');
+    if (!apply) return;
+    await busy(apply, async () => {
+      try { await api.post('/api/games/batch', payload); } catch (error) { $('#review-error', box).textContent = error.message; return; }
+      box.close();
+      sheet.close();
+      await load();
+      refreshSummary();
+      toast(`${changed} ${changed === 1 ? 'game' : 'games'} changed.`);
+    });
+  };
+  box.showModal();
+  $('[data-review-apply]', box).focus();
+}
 
 // A referee's details, every upcoming game, and the ways to unassign them (one game, or several at once).
 async function openReferee(refId, fromSlotId = null) {
@@ -862,6 +946,7 @@ function main() {
   if (!ASSIGN) {
     $('#download').addEventListener('click', () => (shownGames.length ? downloadGames(shownGames) : toast('There are no games shown to download.')));
     $('#select-all').addEventListener('click', toggleSelectAll);
+    $('#select-all').addEventListener('dblclick', () => { view.selected.clear(); applySelection(); }); // a double click always ends with nothing picked
     $('#date-button').addEventListener('click', () => (view.dateOpen ? closeDate() : openDate()));
     $('#date-pop').addEventListener('click', (event) => {
       event.stopPropagation(); // the picker redraws itself, which would otherwise look like a click outside it
@@ -880,9 +965,8 @@ function main() {
       else if (event.target.closest('[data-date-done]')) { closeDate(); $('#date-button').focus(); }
     });
     $('#select-bar').addEventListener('click', (event) => {
-      if (event.target.closest('[data-bar-clear]')) { view.selected.clear(); applySelection(); }
-      else if (event.target.closest('[data-bar-download]')) downloadGames(view.games.filter((g) => view.selected.has(g.id)));
-      else if (event.target.closest('[data-bar-edit]') && view.selected.size === 1) openGameForm(view.games.find((g) => view.selected.has(g.id)));
+      if (event.target.closest('[data-bar-download]')) downloadGames(view.games.filter((g) => view.selected.has(g.id)));
+      else if (event.target.closest('[data-bar-edit]')) { if (view.selected.size === 1) openGameForm(view.games.find((g) => view.selected.has(g.id))); else openBatch(); }
     });
     document.addEventListener('click', (event) => { if (view.dateOpen && !event.target.closest('.date-wrap')) closeDate(); });
   }

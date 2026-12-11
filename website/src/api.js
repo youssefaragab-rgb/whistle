@@ -765,6 +765,50 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     return { game: gamesView(user.league_id).find((g) => g.id === existing.id) };
   });
 
+  // Changing several games at once: move them earlier or later (by any number of minutes) and/or send them all to one venue.
+  // With preview: true nothing is saved; the answer lists every game as it is now and as it would be, so the page can show the assignor first.
+  // Everything is checked before anything is saved, so either every game changes or none does. Referees on a game that moved are emailed.
+  const movedBy = (date, start, minutes) => {
+    const [y, m, d] = date.split('-').map(Number);
+    const total = Date.UTC(y, m - 1, d) / 60000 + start + minutes;
+    const day = Math.floor(total / 1440);
+    return { date: new Date(day * 86400000).toISOString().slice(0, 10), start: total - day * 1440 };
+  };
+  route('POST', '/api/games/batch', 'assignor', async ({ body, user }) => {
+    const ids = body.gameIds;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 300) throw new HttpError(400, 'Choose between 1 and 300 games.');
+    const unique = [...new Set(ids.map((i) => whole(i, 'Game', { min: 1, max: 1e12 })))];
+    const games = unique.map((gameId) => gameInLeague(gameId, user.league_id));
+    const shift = body.shiftMinutes === undefined || body.shiftMinutes === null ? 0 : whole(body.shiftMinutes, 'Time change', { min: -527040, max: 527040 });
+    const typedVenue = text(body.venue, 'Venue', { max: 60, optional: true });
+    const typedField = text(body.field, 'Field', { max: 20, optional: true });
+    if (!shift && !typedVenue && !typedField) throw new HttpError(400, 'Choose a change: a new time, a new venue, or a new field.');
+    const venue = typedVenue ? (venueRow(user.league_id, typedVenue) || { name: typedVenue }).name : '';
+    const changes = games.map((g) => {
+      const when = movedBy(g.date, g.start_min, shift);
+      if (!rules.isDate(when.date)) throw new HttpError(400, 'That change moves a game to a date that is not valid.');
+      return { id: g.id, home: g.home, away: g.away, before: { date: g.date, start: g.start_min, venue: g.venue, field: g.field },
+        after: { date: when.date, start: when.start, venue: venue || g.venue, field: typedField || g.field } };
+    });
+    const moved = (c) => ['date', 'start', 'venue', 'field'].some((key) => c.before[key] !== c.after[key]);
+    const holders = (c) => (games.find((g) => g.id === c.id).cancelled || !moved(c) ? [] : db.prepare(`SELECT s.role, s.status, u.name, u.email FROM slots s JOIN users u ON u.id = s.user_id
+      WHERE s.game_id = ? AND s.status <> 'open' AND u.active = 1`).all(c.id));
+    if (body.preview === true) return { changes, emails: changes.reduce((n, c) => n + holders(c).length, 0) };
+    transaction(db, () => {
+      for (const c of changes) db.prepare('UPDATE games SET date = ?, start_min = ?, venue = ?, field = ? WHERE id = ?').run(c.after.date, c.after.start, c.after.venue, c.after.field, c.id);
+    });
+    for (const c of changes) {
+      const before = games.find((g) => g.id === c.id);
+      const after = { ...before, date: c.after.date, start_min: c.after.start, venue: c.after.venue, field: c.after.field };
+      for (const holder of holders(c)) {
+        sendUpdate(holder.email, gameChangedEmail({ name: holder.name, assignorName: user.name, leagueName: user.league_name, before, after,
+          role: holder.role, status: holder.status, link: `${config.baseUrl}/home` }));
+      }
+    }
+    if (venue) autoFindLater(user.league_id, [venue]);
+    return { changed: changes.filter(moved).length };
+  });
+
   // A game can only be deleted once no referee is offered or confirmed on it, so nobody is dropped silently.
   route('DELETE', '/api/games/:id', 'assignor', async ({ params, user }) => {
     const game = gameInLeague(params.id, user.league_id);

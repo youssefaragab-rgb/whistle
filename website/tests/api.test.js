@@ -1632,6 +1632,44 @@ test('cancelling a game emails its referees, closes their offers, and putting it
   await w.close();
 });
 
+test('several games can be moved or sent to one venue at once, with a preview first, and never across leagues', async () => {
+  const w = await world();
+  const late = (await w.boss.post('/api/games', { home: 'Oak', away: 'Pine', date: '2026-12-12', start: 1410, venue: 'River Park', field: 'F1', level: 'U12' })).data.game;
+  await w.boss.post(`/api/slots/${w.slot(0).id}/offer`, { userId: w.people.alex });
+  await tick();
+  w.sent.length = 0;
+  const ids = [w.game.id, late.id];
+  const read = async () => (await w.boss.get('/api/games')).data.games;
+
+  const preview = await w.boss.post('/api/games/batch', { gameIds: ids, shiftMinutes: 60, venue: 'Cal Expo North', preview: true });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.data.emails, 1, 'one referee would be told');
+  assert.deepEqual(preview.data.changes.find((c) => c.id === late.id).after, { date: '2026-12-13', start: 30, venue: 'Cal Expo North', field: 'F1' }, 'past midnight rolls to the next day');
+  assert.equal((await read()).find((g) => g.id === late.id).start, 1410, 'a preview saves nothing');
+  assert.equal(w.sent.length, 0);
+
+  assert.equal((await w.boss.post('/api/games/batch', { gameIds: ids, shiftMinutes: -60, field: 'Field 9' })).data.changed, 2);
+  await tick();
+  const after = await read();
+  assert.equal(after.find((g) => g.id === w.game.id).start, 930);
+  assert.equal(after.find((g) => g.id === w.game.id).field, 'Field 9');
+  assert.equal(after.find((g) => g.id === late.id).venue, 'River Park', 'venue untouched when not asked');
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0].subject, /^Game changed/);
+
+  assert.equal((await w.boss.post('/api/games/batch', { gameIds: ids })).status, 400, 'a change is required');
+  assert.equal((await w.boss.post('/api/games/batch', { gameIds: [], shiftMinutes: 5 })).status, 400);
+  assert.equal((await w.boss.post('/api/games/batch', { gameIds: ids, shiftMinutes: 1.5 })).status, 400);
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss8@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss8 = await w.login('boss8@example.com');
+  assert.equal((await boss8.post('/api/games/batch', { gameIds: ids, shiftMinutes: 60 })).status, 404);
+  const mixed = (await boss8.post('/api/games', { home: 'A', away: 'B', date: '2026-12-12', start: 600, venue: 'X', field: '', level: '' })).data.game;
+  assert.equal((await w.boss.post('/api/games/batch', { gameIds: [w.game.id, mixed.id], shiftMinutes: 60 })).status, 404, 'one foreign game refuses the whole batch');
+  assert.equal((await read()).find((g) => g.id === w.game.id).start, 930, 'and nothing was changed');
+  await w.close();
+});
+
 test('Bolt: a referee\'s open slots for a day say what they can take, and only this league\'s assignor can ask', async () => {
   const w = await world();
   const ace = await rated(w, 'ace@example.com', 'Ace Top', 100);
