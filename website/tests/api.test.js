@@ -1657,6 +1657,11 @@ test('several games can be moved or sent to one venue at once, with a preview fi
   assert.equal(w.sent.length, 1);
   assert.match(w.sent[0].subject, /^Game changed/);
 
+  const same = await w.boss.post('/api/games/batch', { gameIds: ids, setDate: '2026-12-20', setStart: 540, preview: true });
+  assert.deepEqual(same.data.changes.map((c) => [c.after.date, c.after.start, c.after.venue]), [['2026-12-20', 540, 'Cal Expo'], ['2026-12-20', 540, 'River Park']], 'same date and time, venues kept');
+  assert.deepEqual((await w.boss.post('/api/games/batch', { gameIds: ids, setStart: 600, shiftMinutes: 30, preview: true })).data.changes.map((c) => [c.after.date, c.after.start]), [['2026-12-05', 630], ['2026-12-12', 630]], 'only the time is set, dates kept, then moved');
+  assert.equal((await w.boss.post('/api/games/batch', { gameIds: ids, setDate: '2026-02-31' })).status, 400);
+  assert.equal((await w.boss.post('/api/games/batch', { gameIds: ids, setStart: 1440 })).status, 400);
   assert.equal((await w.boss.post('/api/games/batch', { gameIds: ids })).status, 400, 'a change is required');
   assert.equal((await w.boss.post('/api/games/batch', { gameIds: [], shiftMinutes: 5 })).status, 400);
   assert.equal((await w.boss.post('/api/games/batch', { gameIds: ids, shiftMinutes: 1.5 })).status, 400);

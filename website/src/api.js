@@ -782,10 +782,14 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const shift = body.shiftMinutes === undefined || body.shiftMinutes === null ? 0 : whole(body.shiftMinutes, 'Time change', { min: -527040, max: 527040 });
     const typedVenue = text(body.venue, 'Venue', { max: 60, optional: true });
     const typedField = text(body.field, 'Field', { max: 20, optional: true });
-    if (!shift && !typedVenue && !typedField) throw new HttpError(400, 'Choose a change: a new time, a new venue, or a new field.');
+    // "Set everything to this date / this time": applied first, then any move by an amount on top.
+    const setDate = body.setDate === undefined || body.setDate === null || body.setDate === '' ? null : body.setDate;
+    if (setDate !== null && !rules.isDate(setDate)) throw new HttpError(400, 'The date to set is not valid.');
+    const setStart = body.setStart === undefined || body.setStart === null || body.setStart === '' ? null : whole(body.setStart, 'The time to set', { min: 0, max: 1439 });
+    if (!shift && !typedVenue && !typedField && setDate === null && setStart === null) throw new HttpError(400, 'Choose a change: a new date or time, a new venue, or a new field.');
     const venue = typedVenue ? (venueRow(user.league_id, typedVenue) || { name: typedVenue }).name : '';
     const changes = games.map((g) => {
-      const when = movedBy(g.date, g.start_min, shift);
+      const when = movedBy(setDate ?? g.date, setStart ?? g.start_min, shift);
       if (!rules.isDate(when.date)) throw new HttpError(400, 'That change moves a game to a date that is not valid.');
       return { id: g.id, home: g.home, away: g.away, before: { date: g.date, start: g.start_min, venue: g.venue, field: g.field },
         after: { date: when.date, start: when.start, venue: venue || g.venue, field: typedField || g.field } };
