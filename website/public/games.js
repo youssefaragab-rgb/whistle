@@ -305,9 +305,6 @@ async function boltAssign(slotId, button) {
     try { await api.post(`/api/slots/${slotId}/draft`, { userId: referee.id }); } catch (error) { return fail(error); }
     await load();
     await boltRefresh();
-    toast(`${referee.name} is on the list to be published.`, async () => {
-      try { await api.post(`/api/slots/${slotId}/clear`); await load(); await boltRefresh(); refreshSummary(); } catch (error) { fail(error); }
-    });
   });
 }
 
@@ -668,9 +665,6 @@ async function openAssign(slotId) {
       await load();
       refreshSummary();
       focusKey(`row-slot-${slotId}`);
-      toast(`${button.dataset.name} is on the list to be published.`, async () => {
-        try { await api.post(`/api/slots/${slotId}/clear`); await load(); refreshSummary(); focusKey(`slot-${slotId}`); } catch (error) { fail(error); }
-      });
     });
   };
 }
