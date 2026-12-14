@@ -202,7 +202,7 @@ function gridHtml(shown) {
   const cols = columns.map(([key, c]) => `<div class="grid-col" role="group" aria-label="${esc(`${c.venue}, ${c.field || 'no field'}`)}">${day.filter((g) => `${g.venue.toLowerCase()}|${g.field}` === key).map((g) => gridGame(g, first)).join('')}</div>`).join('');
   const waiting = waitingSlots().length;
   const publishBar = !ASSIGN ? '' : `<div class="publish-bar"><span class="caption" role="status">${waiting ? `${waiting} ${waiting === 1 ? 'assignment' : 'assignments'} waiting to be published` : 'Nothing waiting to be published'}</span>
-    <button type="button" class="btn btn-secondary" data-save-draft${waiting ? '' : ' disabled'}>Save Draft</button><button type="button" class="btn btn-primary" data-publish${waiting ? '' : ' disabled'}>Publish Assignments</button></div>`;
+    <button type="button" class="btn btn-secondary" data-save-draft${waiting ? '' : ' disabled'}>Save Draft</button><button type="button" class="btn btn-primary" data-publish${waiting ? '' : ' disabled'}>Publish Assignments${waiting ? ` (${waiting})` : ''}</button></div>`;
   return `<section class="stack"><div class="day-heading"><h2>${longDay(view.gridDay)}</h2><span class="caption">${day.length} ${day.length === 1 ? 'game' : 'games'} · ${open} open ${open === 1 ? 'slot' : 'slots'}</span>${publishBar}</div>
     <div class="grid-scroll" tabindex="0" role="region" aria-label="Calendar for ${esc(longDay(view.gridDay))}, one column per field, hour by hour">
       <div class="grid" style="--hour:${HOUR_PX}px;--hours:${hours.length};grid-template-columns:48px ${columns.map(([key]) => (used.has(key) ? 'minmax(208px, 232px)' : '104px')).join(' ')}"><div class="grid-corner">Time</div>${head}
