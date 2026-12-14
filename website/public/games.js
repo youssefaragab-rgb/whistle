@@ -81,6 +81,10 @@ const gridSlot = (s, game) => {
   } else if (s.draft) {
     const name = s.draft.ref.name;
     inner = `<span class="gslot-who"><span class="slot-who-name"><span class="slot-name" title="${esc(`${name}: waiting to be published`)}">${esc(name)}</span>${removeButton(s, game, name)}</span><span class="draft-tag" title="Not published yet: ${esc(name)} has not been told">To publish</span></span>`;
+  } else if (s.declined) {
+    // Turned the game down: stays red until it is offered to someone again or the x clears it. If a referee is picked, they can still be assigned here.
+    const name = s.declined.ref.name;
+    inner = `<span class="gslot-who"><span class="slot-who-name"><span class="slot-name" title="${esc(`${name} turned this game down`)}">${esc(name)}</span>${removeButton(s, game, name)}</span><span class="declined-tag">Declined</span></span>${picked && isTakeable(s) ? boltSlot(s, game) : ''}`;
   } else if (picked) {
     inner = boltSlot(s, game);
   } else if (s.ref) {
@@ -88,8 +92,10 @@ const gridSlot = (s, game) => {
   } else {
     inner = `<button type="button" class="btn btn-primary btn-assign" data-assign="${s.id}" data-key="${key}" aria-label="Assign ${s.role} on ${esc(teams(game))}">Assign</button>`;
   }
-  const red = picked && boltReason(s);
-  return `<li class="gslot gslot-${s.draft ? 'draft' : s.ref ? status : 'open'}${red ? ' gslot-na' : ''}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${inner}</li>`;
+  const red = picked && !s.declined && boltReason(s);
+  const mine = s.draft && view.bolt && s.draft.ref.id === view.bolt.ref.id; // the referee being assigned right now
+  const kind = s.draft ? (mine ? 'draft gslot-draft-mine' : 'draft') : s.ref ? status : s.declined ? 'declined' : 'open';
+  return `<li class="gslot gslot-${kind}${red ? ' gslot-na' : ''}" data-key="row-${key}" tabindex="-1"><span class="slot-role">${s.role}</span>${inner}</li>`;
 };
 // An open slot while a referee is picked: one tap assigns them (it waits to be published), or a short note says why they cannot.
 function boltSlot(s, game) {
@@ -386,8 +392,16 @@ async function deleteDraft(draftId, button) {
 async function removeFromGame(slotId, button) {
   const game = view.games.find((g) => g.slots.some((s) => s.id === slotId));
   const slot = game && game.slots.find((s) => s.id === slotId);
-  const person = slot && (slot.draft ? slot.draft.ref : slot.ref);
+  const person = slot && (slot.draft ? slot.draft.ref : slot.ref || (slot.declined && slot.declined.ref));
   if (!person) return;
+  if (slot.declined && !slot.draft && !slot.ref) { // just clears the red mark: nobody is on it, so there is nothing to tell anyone
+    await busy(button, async () => {
+      try { await api.post(`/api/slots/${slotId}/clear`); } catch (error) { return fail(error); }
+      await load();
+      if (view.bolt) await boltRefresh();
+    });
+    return;
+  }
   const ok = await askConfirm('Remove referee?', `Remove ${person.name} from game ${game.id}?`,
     { detail: `${teams(game)}, ${dayText(game.date)} at ${clock(game.start)}. ${slot.draft ? `${person.name} has not been told about this one yet.` : `${person.name} will be told they are no longer on it.`}`, confirmText: 'Remove', danger: true });
   if (!ok) return;

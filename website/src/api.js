@@ -142,8 +142,9 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   // Builds the games a person is allowed to see, with each slot's referee and any clash.
   function gamesView(leagueId, { onlyUserId = null } = {}) {
     const games = db.prepare(`SELECT ${GAME_COLUMNS} FROM games g ${GAME_JOINS} WHERE g.league_id = ? ORDER BY g.date, g.start_min, g.id`).all(leagueId);
-    const slots = db.prepare(`SELECT s.*, u.name AS ref_name, pa.user_id AS draft_user_id, pu.name AS draft_name FROM slots s JOIN games g ON g.id = s.game_id
+    const slots = db.prepare(`SELECT s.*, u.name AS ref_name, pa.user_id AS draft_user_id, pu.name AS draft_name, dc.user_id AS declined_user_id, du.name AS declined_name FROM slots s JOIN games g ON g.id = s.game_id
       LEFT JOIN users u ON u.id = s.user_id LEFT JOIN pending_assignments pa ON pa.slot_id = s.id LEFT JOIN users pu ON pu.id = pa.user_id
+      LEFT JOIN declined_offers dc ON dc.slot_id = s.id AND s.status = 'open' LEFT JOIN users du ON du.id = dc.user_id
       WHERE g.league_id = ? ORDER BY s.game_id, ${ROLE_ORDER}`).all(leagueId);
     const held = new Map();
     const open = (userId) => {
@@ -167,7 +168,9 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
           return { id: s.id, role: s.role, status: s.status, fee: s.status === 'open' ? fees[s.role] : (s.fee ?? fees[s.role]), conflict,
             ref: s.user_id ? { id: s.user_id, name: s.ref_name } : null,
             // Waiting to be published: only the assignor ever sees this.
-            draft: s.draft_user_id && !onlyUserId ? { ref: { id: s.draft_user_id, name: s.draft_name } } : null };
+            draft: s.draft_user_id && !onlyUserId ? { ref: { id: s.draft_user_id, name: s.draft_name } } : null,
+            // Turned down by this referee and not offered again yet: only the assignor sees this.
+            declined: s.declined_user_id && !onlyUserId ? { ref: { id: s.declined_user_id, name: s.declined_name } } : null };
         }),
       });
     }
@@ -984,6 +987,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const reason = whyBlocked(target.id, game);
     if (reason) throw new HttpError(409, `${target.name} cannot take this game: ${reason}.`);
     db.prepare('DELETE FROM pending_assignments WHERE slot_id = ?').run(slot.id); // no longer waiting: it is going out now
+    db.prepare('DELETE FROM declined_offers WHERE slot_id = ?').run(slot.id);
     changeSlot(slot, actor.id, target.id, 'offered');
     if (slot.user_id && slot.user_id !== target.id) tellUnassigned(slot, actor); // replacing someone: the previous referee is told
     // Tell the referee by email. A failed email never stops the offer, and the offer is also waiting on their Home page.
@@ -1221,6 +1225,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     if (db.prepare('DELETE FROM pending_assignments WHERE slot_id = ?').run(slot.id).changes) {
       return { slot: { id: slot.id, status: slot.status, ref: null, draft: null }, draftRemoved: true };
     }
+    db.prepare('DELETE FROM declined_offers WHERE slot_id = ?').run(slot.id); // also dismisses a red "declined" spot
     changeSlot(slot, user.id, null, 'open');
     tellUnassigned(slot, user);
     return { slot: { id: slot.id, status: 'open', ref: null } };
@@ -1250,6 +1255,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       return { slot: { id: slot.id, status: 'confirmed' } };
     }
     changeSlot(slot, person.id, null, 'open');
+    db.prepare('INSERT OR REPLACE INTO declined_offers (slot_id, user_id, created_at) VALUES (?, ?, ?)').run(slot.id, person.id, now());
     return { slot: { id: slot.id, status: 'open' } };
   }
 
@@ -1292,6 +1298,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     if (slot.undo_by !== user.id || !slot.undo_until || slot.undo_until < now()) throw new HttpError(409, 'It is too late to undo that.');
     db.prepare(`UPDATE slots SET user_id = ?, status = ?, fee = ?, undo_user_id = NULL, undo_status = NULL, undo_fee = NULL, undo_by = NULL, undo_until = NULL WHERE id = ?`)
       .run(slot.undo_user_id, slot.undo_status, slot.undo_fee, slot.id);
+    db.prepare('DELETE FROM declined_offers WHERE slot_id = ?').run(slot.id); // put back: the decline no longer stands
     // If an assignor just put a referee back on a game they had taken them off, tell the referee so the earlier email is not left standing.
     if (user.role === 'assignor' && slot.undo_user_id && slot.undo_status !== 'open' && slot.status === 'open') {
       const person = personById(slot.undo_user_id);

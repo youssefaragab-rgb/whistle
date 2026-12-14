@@ -202,6 +202,12 @@ const MIGRATIONS = [
      created_at INTEGER NOT NULL
    );
    CREATE INDEX saved_drafts_by_league ON saved_drafts (league_id);`,
+  // 16: remembers who turned an offer down, so the assignor sees the spot in red until they offer it again or dismiss it.
+  `CREATE TABLE declined_offers (
+     slot_id INTEGER PRIMARY KEY REFERENCES slots(id) ON DELETE CASCADE,
+     user_id INTEGER NOT NULL REFERENCES users(id),
+     created_at INTEGER NOT NULL
+   );`,
 ];
 
 function open(file) {

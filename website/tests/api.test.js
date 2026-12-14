@@ -2184,3 +2184,31 @@ test('assignments waiting to be published and saved drafts never reach another l
   assert.equal((await w.boss.get('/api/drafts')).data.drafts.length, 1);
   await w.close();
 });
+
+test('a declined offer shows red to the assignor until offered again or cleared, and never to another league', async () => {
+  const w = await world();
+  const slot = w.slot(1);
+  await w.boss.post(`/api/slots/${slot.id}/offer`, { userId: w.people.dana });
+  const dana = await w.login('dana@example.com');
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[1].declined, null);
+  await dana.post(`/api/slots/${slot.id}/respond`, { answer: 'decline' });
+  const shown = (await w.boss.get('/api/games')).data.games[0].slots[1];
+  assert.equal(shown.status, 'open');
+  assert.equal(shown.declined.ref.id, w.people.dana);
+  assert.equal((await dana.get('/api/my/games')).data.games.length, 0, 'the referee list does not carry it');
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss4@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss4 = await w.login('boss4@example.com');
+  assert.deepEqual((await boss4.get('/api/games')).data.games, []);
+  assert.equal((await boss4.post(`/api/slots/${slot.id}/clear`)).status, 404);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[1].declined.ref.id, w.people.dana, 'still red');
+  // offering it again, or clearing it, takes the red away
+  await w.boss.post(`/api/slots/${slot.id}/offer`, { userId: w.people.alex });
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[1].declined, null);
+  const alex = await w.login('alex@example.com');
+  await alex.post(`/api/slots/${slot.id}/respond`, { answer: 'decline' });
+  assert.ok((await w.boss.get('/api/games')).data.games[0].slots[1].declined);
+  await w.boss.post(`/api/slots/${slot.id}/clear`);
+  assert.equal((await w.boss.get('/api/games')).data.games[0].slots[1].declined, null);
+  await w.close();
+});
