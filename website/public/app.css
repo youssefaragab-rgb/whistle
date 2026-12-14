@@ -668,3 +668,9 @@ dialog.confirm::backdrop { background: color-mix(in srgb, var(--nav) 55%, transp
 .day-pop { left: auto; right: 0; }
 .cal-day:disabled { color: var(--ink-muted); opacity: .45; cursor: default; background: transparent; }
 .cal-head [disabled] { opacity: .35; cursor: not-allowed; }
+
+/* Organizations: a small card of boxes for each division (the name on top, then age, level and gender). */
+.org { padding: var(--space-4); }
+.division-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2); align-items: end; margin: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-100); min-width: 0; }
+.division-row > label:first-of-type { grid-column: 1 / -1; }
+.division-row [data-remove-division] { grid-column: 1 / -1; justify-self: end; min-height: 44px; }

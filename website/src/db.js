@@ -208,6 +208,26 @@ const MIGRATIONS = [
      user_id INTEGER NOT NULL REFERENCES users(id),
      created_at INTEGER NOT NULL
    );`,
+  // 17: organizations (a club or competition an assignor works for, with its own pay pool) and their divisions: an age, an optional level
+  // and an optional gender. A division name is what the assignor calls it, for example "U13 MLS Next".
+  `CREATE TABLE organizations (
+     id INTEGER PRIMARY KEY,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     name TEXT NOT NULL,
+     max_referees INTEGER NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE UNIQUE INDEX organizations_by_name ON organizations (league_id, name COLLATE NOCASE);
+   CREATE TABLE divisions (
+     id INTEGER PRIMARY KEY,
+     organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     name TEXT NOT NULL,
+     age INTEGER NOT NULL,
+     level TEXT NOT NULL DEFAULT '',
+     gender TEXT NOT NULL DEFAULT '' CHECK (gender IN ('', 'male', 'female', 'coed'))
+   );
+   CREATE INDEX divisions_by_org ON divisions (organization_id);`,
 ];
 
 function open(file) {

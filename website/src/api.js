@@ -1343,6 +1343,48 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     return { ok: true };
   });
 
+  /* ---------- organizations and their divisions (assignor) ---------- */
+  const GENDERS = ['male', 'female', 'coed'];
+  const organizationsFor = (leagueId) => {
+    const divisions = db.prepare('SELECT id, organization_id, name, age, level, gender FROM divisions WHERE league_id = ? ORDER BY age, name COLLATE NOCASE, id').all(leagueId);
+    return db.prepare('SELECT id, name, max_referees AS maxReferees, created_at AS createdAt FROM organizations WHERE league_id = ? ORDER BY name COLLATE NOCASE').all(leagueId)
+      .map((o) => ({ ...o, divisions: divisions.filter((d) => d.organization_id === o.id).map(({ organization_id, ...d }) => d) }));
+  };
+  const divisionFields = (raw) => {
+    if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Each division needs a name and an age.');
+    const gender = raw.gender === undefined || raw.gender === null ? '' : raw.gender;
+    if (gender !== '' && !GENDERS.includes(gender)) throw new HttpError(400, 'Gender must be male, female, coed, or left empty.');
+    return { name: text(raw.name, 'Division name', { max: 60 }), age: whole(raw.age, 'Age', { min: 4, max: 23 }), level: text(raw.level, 'Level', { max: 40, optional: true }), gender };
+  };
+  route('GET', '/api/organizations', 'assignor', async ({ user }) => ({ organizations: organizationsFor(user.league_id) }));
+  route('POST', '/api/organizations', 'assignor', async ({ body, user }) => {
+    const name = text(body.name, 'Name', { max: 60 });
+    const maxReferees = whole(body.maxReferees, 'Maximum referees', { min: 1, max: 10000 });
+    if (!Array.isArray(body.divisions) || !body.divisions.length) throw new HttpError(400, 'Add at least one division.');
+    if (body.divisions.length > 40) throw new HttpError(400, 'An organization can have at most 40 divisions.');
+    const divisions = body.divisions.map(divisionFields);
+    const seen = new Set();
+    for (const d of divisions) {
+      const key = `${d.name.toLowerCase()}|${d.age}|${d.level.toLowerCase()}|${d.gender}`;
+      if (seen.has(key)) throw new HttpError(400, `"${d.name}" is listed twice.`);
+      seen.add(key);
+    }
+    if (db.prepare('SELECT COUNT(*) AS n FROM organizations WHERE league_id = ?').get(user.league_id).n >= 20) throw new HttpError(409, 'That is the most organizations an account can have (20).');
+    if (db.prepare('SELECT 1 FROM organizations WHERE league_id = ? AND name = ? COLLATE NOCASE').get(user.league_id, name)) throw new HttpError(409, `You already have an organization called "${name}".`);
+    transaction(db, () => {
+      const orgId = Number(db.prepare('INSERT INTO organizations (league_id, name, max_referees, created_at) VALUES (?, ?, ?, ?)').run(user.league_id, name, maxReferees, now()).lastInsertRowid);
+      const insert = db.prepare('INSERT INTO divisions (organization_id, league_id, name, age, level, gender) VALUES (?, ?, ?, ?, ?, ?)');
+      for (const d of divisions) insert.run(orgId, user.league_id, d.name, d.age, d.level, d.gender);
+    });
+    return { status: 201, data: { organizations: organizationsFor(user.league_id) } };
+  });
+  route('DELETE', '/api/organizations/:id', 'assignor', async ({ params, user }) => {
+    const found = db.prepare('SELECT id FROM organizations WHERE id = ? AND league_id = ?').get(id(params.id), user.league_id);
+    if (!found) throw new HttpError(404, 'That organization was not found.');
+    db.prepare('DELETE FROM organizations WHERE id = ?').run(found.id);
+    return { organizations: organizationsFor(user.league_id) };
+  });
+
   /* ---------- files (assignor) ---------- */
   // Saved documents, kept per league. An assignor sees and edits only their own league's copies.
   const fileInLeague = (slug, leagueId) => {

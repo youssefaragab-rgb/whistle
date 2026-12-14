@@ -2212,3 +2212,34 @@ test('a declined offer shows red to the assignor until offered again or cleared,
   assert.equal((await w.boss.get('/api/games')).data.games[0].slots[1].declined, null);
   await w.close();
 });
+
+test('organizations and their divisions: assignors add them, checks apply, another league and referees cannot reach them', async () => {
+  const w = await world();
+  const good = { name: 'Valley Club', maxReferees: 40, divisions: [
+    { name: 'U13 MLS Next', age: 13, level: 'MLS Next', gender: '' },
+    { name: 'U13 Boys', age: 13, level: '', gender: 'male' }] };
+  const made = await w.boss.post('/api/organizations', good);
+  assert.equal(made.status, 201);
+  assert.equal(made.data.organizations[0].divisions.length, 2);
+  assert.equal(made.data.organizations[0].maxReferees, 40);
+  assert.equal(made.data.organizations[0].divisions.find((d) => d.name === 'U13 Boys').gender, 'male');
+  for (const bad of [{ ...good, name: '' }, { ...good, name: 'Other', maxReferees: 0 }, { ...good, name: 'Other', divisions: [] },
+    { ...good, name: 'Other', divisions: [{ name: 'X', age: 3 }] }, { ...good, name: 'Other', divisions: [{ name: 'X', age: 12, gender: 'robot' }] },
+    { ...good, name: 'Other', divisions: [{ name: 'X', age: 12 }, { name: 'x', age: 12 }] }]) {
+    assert.equal((await w.boss.post('/api/organizations', bad)).status, 400, JSON.stringify(bad).slice(0, 60));
+  }
+  assert.equal((await w.boss.post('/api/organizations', { ...good, name: 'valley club' })).status, 409, 'same name');
+  assert.equal((await w.boss.get('/api/organizations')).data.organizations.length, 1, 'nothing half-saved');
+  const alex = await w.login('alex@example.com');
+  assert.equal((await alex.get('/api/organizations')).status, 403);
+  assert.equal((await alex.post('/api/organizations', good)).status, 403);
+  const otherLeague = admin.createLeague(w.db, 'Other League');
+  admin.createUser(w.db, { leagueId: otherLeague, email: 'boss5@example.com', name: 'Other Boss', role: 'assignor', password: PASSWORD });
+  const boss5 = await w.login('boss5@example.com');
+  assert.deepEqual((await boss5.get('/api/organizations')).data.organizations, []);
+  assert.equal((await boss5.del(`/api/organizations/${made.data.organizations[0].id}`)).status, 404);
+  assert.equal((await boss5.post('/api/organizations', good)).status, 201, 'the same name is fine in another league');
+  assert.equal((await w.boss.get('/api/organizations')).data.organizations.length, 1);
+  assert.equal((await w.boss.del(`/api/organizations/${made.data.organizations[0].id}`)).status, 200);
+  await w.close();
+});

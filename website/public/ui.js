@@ -5,7 +5,7 @@ let SUMMARY = {}; // numbers shown on sidebar badges
 // Files now live under Reports (the only thing there so far). Messages is the icon at the top right, not a menu item.
 const NAV = {
   assignor: [
-    { items: [['Dashboard', 'home'], ['Games', 'cal', '/'], ['Assign', 'cal', '/assign', 'openSlots'], ['Referees', 'users', '/referees'], ['Competitions', 'trophy'], ['Pay', 'dollar'], ['Reports', 'chart', '/files']] },
+    { items: [['Dashboard', 'home'], ['Games', 'cal', '/'], ['Assign', 'cal', '/assign', 'openSlots'], ['Referees', 'users', '/referees'], ['Organizations', 'trophy', '/organizations'], ['Pay', 'dollar'], ['Reports', 'chart', '/files']] },
   ],
   referee: [{ items: [['Home', 'home', '/home', 'offers'], ['Availability', 'cal', '/availability'], ['Pay', 'dollar', '/pay'], ['Profile', 'users', '/profile']] }],
 };

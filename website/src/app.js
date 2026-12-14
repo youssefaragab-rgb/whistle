@@ -11,6 +11,7 @@ const PAGES = {
   '/referees': { file: 'referees.html', role: 'assignor' },
   '/settings': { file: 'settings.html', role: 'assignor' },
   '/import': { file: 'import.html', role: 'assignor' },
+  '/organizations': { file: 'organizations.html', role: 'assignor' },
   '/files': { file: 'files.html', role: 'assignor' },
   '/home': { file: 'home.html', role: 'referee' },
   '/availability': { file: 'availability.html', role: 'referee' },
