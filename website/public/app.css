@@ -661,3 +661,10 @@ dialog.confirm::backdrop { background: color-mix(in srgb, var(--nav) 55%, transp
 /* The x sits at the far right of the position, not next to the name. */
 [data-page="Assign"] .slot-who-name { flex: 1; width: 100%; }
 [data-page="Assign"] .slot-who-name .slot-x { margin-left: auto; }
+
+/* Assign page day picker: a calendar that drops down under the date. */
+.day-wrap { position: relative; }
+.day-button { min-width: 220px; justify-content: center; }
+.day-pop { left: auto; right: 0; }
+.cal-day:disabled { color: var(--ink-muted); opacity: .45; cursor: default; background: transparent; }
+.cal-head [disabled] { opacity: .35; cursor: not-allowed; }

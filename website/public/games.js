@@ -5,7 +5,7 @@ const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['con
 const asked = new URLSearchParams(location.search).get('show');
 // Games page filters start on Future; the Assign page shows every game.
 const freshFilters = () => { const f = Filters.newGameFilters(); if (!ASSIGN) f.when = 'future'; return f; };
-const view = { selected: new Set(), hideEmpty: false, venueNames: [], dateOpen: false, month: '', anchor: '', mode: ASSIGN ? 'grid' : 'sheet', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', drafts: [], draftsOpen: false, refSort: 'avail', refFilter: { avail: [], ratings: [], levels: [] }, refMenuOpen: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: freshFilters(), panelOpen: false };
+const view = { selected: new Set(), hideEmpty: false, venueNames: [], dateOpen: false, month: '', anchor: '', mode: ASSIGN ? 'grid' : 'sheet', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', drafts: [], draftsOpen: false, dayOpen: false, dayMonth: '', gridDays: [], refSort: 'avail', refFilter: { avail: [], ratings: [], levels: [] }, refMenuOpen: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: freshFilters(), panelOpen: false };
 view.f.status = FILTERS.some(([key]) => key === asked) ? asked : 'all';
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
@@ -142,16 +142,47 @@ function parkColumns() {
   view.games.forEach((g) => { if (g.field) { columns.delete(`${g.venue.toLowerCase()}|`); columns.set(`${g.venue.toLowerCase()}|${g.field}`, { venue: names.get(g.venue.toLowerCase()), field: g.field }); } });
   return columns;
 }
+// The day picker on the Assign page: a month calendar under the date. Months before the real current month are greyed out and cannot be opened.
+function drawDayPop() {
+  const pop = $('#day-pop');
+  if (!pop) return;
+  const thisMonth = isoDay(new Date()).slice(0, 7);
+  if (!view.dayMonth) view.dayMonth = view.gridDay.slice(0, 7) < thisMonth ? thisMonth : view.gridDay.slice(0, 7);
+  const [y, m] = view.dayMonth.split('-').map(Number);
+  const lead = new Date(y, m - 1, 1).getDay();
+  const count = new Date(y, m, 0).getDate();
+  const today = isoDay(new Date());
+  const withGames = new Set(view.gridDays);
+  const cells = Array.from({ length: lead }, () => '<span></span>');
+  for (let d = 1; d <= count; d++) {
+    const iso = `${y}-${pad2(m)}-${pad2(d)}`;
+    const has = withGames.has(iso);
+    cells.push(`<button type="button" class="cal-day${iso === view.gridDay ? ' is-edge' : ''}${iso === today ? ' is-today' : ''}${has ? ' has-games' : ''}" data-day-pick="${iso}" ${has ? '' : 'disabled'} aria-pressed="${iso === view.gridDay}" aria-label="${esc(longDay(iso))}${has ? ', has games' : ', no games'}">${d}</button>`);
+  }
+  const atStart = view.dayMonth <= thisMonth;
+  pop.innerHTML = `<div class="cal-head"><button type="button" class="btn btn-ghost btn-icon" data-daycal-month="-1" ${atStart ? 'disabled' : ''} aria-label="Previous month">&lsaquo;</button><strong>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong><button type="button" class="btn btn-ghost btn-icon" data-daycal-month="1" aria-label="Next month">&rsaquo;</button></div>
+    <div class="cal-grid" role="group" aria-label="Days">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<span class="cal-dow" aria-hidden="true">${d}</span>`).join('')}${cells.join('')}</div>
+    <p class="caption">A dot means games that day. Days without games cannot be opened.</p>`;
+}
+function closeDayPop() {
+  view.dayOpen = false;
+  const pop = $('#day-pop'); if (pop) pop.hidden = true;
+  const b = $('#grid-day-button'); if (b) b.setAttribute('aria-expanded', 'false');
+}
 function gridHtml(shown) {
   const days = [...new Set(shown.map((g) => g.date))].sort();
   if (!days.length) return '';
   const index = days.indexOf(view.gridDay);
+  view.gridDays = days;
   $('#grid-nav').hidden = false;
   $('#grid-nav').innerHTML = `<button type="button" class="btn btn-secondary" data-grid-step="-1" ${index === 0 ? 'disabled' : ''} aria-label="Previous day with games">Previous day</button>
     <label class="sr-only" for="grid-day">Day</label>
-    <select class="input" id="grid-day">${days.map((d) => `<option value="${d}"${d === view.gridDay ? ' selected' : ''}>${esc(longDay(d))}</option>`).join('')}</select>
+    ${ASSIGN
+    ? `<div class="day-wrap"><button type="button" class="btn btn-secondary day-button" id="grid-day-button" aria-haspopup="dialog" aria-expanded="${view.dayOpen}" aria-controls="day-pop"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>${esc(longDay(view.gridDay))}</button><div class="date-pop day-pop" id="day-pop" role="dialog" aria-label="Choose a day" ${view.dayOpen ? '' : 'hidden'}></div></div>`
+    : `<select class="input" id="grid-day">${days.map((d) => `<option value="${d}"${d === view.gridDay ? ' selected' : ''}>${esc(longDay(d))}</option>`).join('')}</select>`}
     <button type="button" class="btn btn-secondary" data-grid-step="1" ${index === days.length - 1 ? 'disabled' : ''} aria-label="Next day with games">Next day</button>
     ${ASSIGN ? '' : `<label class="check"><input type="checkbox" id="hide-empty"${view.hideEmpty ? ' checked' : ''}> Hide empty parks and fields</label>`}`;
+  if (ASSIGN && view.dayOpen) drawDayPop();
   const day = shown.filter((g) => g.date === view.gridDay);
   // The Assign page shows a column for each field that has a game that day. The Games page shows every park the league has, with all the
   // fields known there, unless "Hide empty parks and fields" is on, which leaves out the ones with no game that day.
@@ -1183,6 +1214,24 @@ function main() {
   }
   // The day buttons and the day list above the calendar (both pages).
   $('#grid-nav').addEventListener('click', (event) => {
+    if (event.target.closest('#grid-day-button')) {
+      view.dayOpen = !view.dayOpen; view.dayMonth = '';
+      $('#day-pop').hidden = !view.dayOpen; event.target.closest('#grid-day-button').setAttribute('aria-expanded', String(view.dayOpen));
+      if (view.dayOpen) drawDayPop();
+      return;
+    }
+    const monthStep = event.target.closest('[data-daycal-month]');
+    if (monthStep) {
+      const [y, m] = view.dayMonth.split('-').map(Number);
+      const next = new Date(y, m - 1 + Number(monthStep.dataset.daycalMonth), 1);
+      const key = `${next.getFullYear()}-${pad2(next.getMonth() + 1)}`;
+      if (key < isoDay(new Date()).slice(0, 7)) return; // never before the real current month
+      view.dayMonth = key; drawDayPop();
+      const again = $(`[data-daycal-month="${monthStep.dataset.daycalMonth}"]`, $('#day-pop')); if (again && !again.disabled) again.focus();
+      return;
+    }
+    const pick = event.target.closest('[data-day-pick]');
+    if (pick) { view.gridDay = pick.dataset.dayPick; view.dayOpen = false; render(); focusKey('mode-grid'); return; }
     const step = event.target.closest('[data-grid-step]');
     if (!step) return;
     const days = [...new Set(Filters.filterGames(view.games, view.f, view.distances).map((g) => g.date))].sort();
@@ -1190,6 +1239,8 @@ function main() {
     render();
     focusKey('mode-grid');
   });
+  document.addEventListener('click', (event) => { if (view.dayOpen && !event.target.closest('.day-wrap')) closeDayPop(); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && view.dayOpen) { closeDayPop(); const b = $('#grid-day-button'); if (b) b.focus(); } });
   $('#grid-nav').addEventListener('change', (event) => {
     if (event.target.id === 'grid-day') { view.gridDay = event.target.value; render(); }
     if (event.target.id === 'hide-empty') { view.hideEmpty = event.target.checked; render(); const box = $('#hide-empty'); if (box) box.focus(); }
