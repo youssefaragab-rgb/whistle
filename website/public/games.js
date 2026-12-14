@@ -5,7 +5,7 @@ const FILTERS = [['all', 'All'], ['open', 'Open'], ['offered', 'Offered'], ['con
 const asked = new URLSearchParams(location.search).get('show');
 // Games page filters start on Future; the Assign page shows every game.
 const freshFilters = () => { const f = Filters.newGameFilters(); if (!ASSIGN) f.when = 'future'; return f; };
-const view = { selected: new Set(), hideEmpty: false, venueNames: [], dateOpen: false, month: '', anchor: '', mode: ASSIGN ? 'grid' : 'sheet', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', drafts: [], draftsOpen: false, dayOpen: false, dayMonth: '', gridDays: [], refSort: 'avail', refFilter: { avail: [], ratings: [], levels: [] }, refMenuOpen: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: freshFilters(), panelOpen: false };
+const view = { selected: new Set(), hideEmpty: false, venueNames: [], dateOpen: false, month: '', anchor: '', mode: ASSIGN ? 'grid' : 'sheet', gridDay: (ASSIGN && new URLSearchParams(location.search).get('day')) || '', bolt: null, boltRefs: [], boltDay: '', boltQuery: '', drafts: [], draftsOpen: false, dayOpen: false, dayFree: false, dayMonth: '', gridDays: [], refSort: 'avail', refFilter: { avail: [], ratings: [], levels: [] }, refMenuOpen: false, games: [], presets: [], referees: [], distances: null, distFor: '', nearSpot: 'ok', f: freshFilters(), panelOpen: false };
 view.f.status = FILTERS.some(([key]) => key === asked) ? asked : 'all';
 
 const allSlots = () => view.games.flatMap((g) => g.slots);
@@ -157,12 +157,12 @@ function drawDayPop() {
   for (let d = 1; d <= count; d++) {
     const iso = `${y}-${pad2(m)}-${pad2(d)}`;
     const has = withGames.has(iso);
-    cells.push(`<button type="button" class="cal-day${iso === view.gridDay ? ' is-edge' : ''}${iso === today ? ' is-today' : ''}${has ? ' has-games' : ''}" data-day-pick="${iso}" ${has ? '' : 'disabled'} aria-pressed="${iso === view.gridDay}" aria-label="${esc(longDay(iso))}${has ? ', has games' : ', no games'}">${d}</button>`);
+    cells.push(`<button type="button" class="cal-day${iso === view.gridDay ? ' is-edge' : ''}${iso === today ? ' is-today' : ''}${has ? ' has-games' : ''}" data-day-pick="${iso}" aria-pressed="${iso === view.gridDay}" aria-label="${esc(longDay(iso))}${has ? ', has games' : ', no games'}">${d}</button>`);
   }
   const atStart = view.dayMonth <= thisMonth;
   pop.innerHTML = `<div class="cal-head"><button type="button" class="btn btn-ghost btn-icon" data-daycal-month="-1" ${atStart ? 'disabled' : ''} aria-label="Previous month">&lsaquo;</button><strong>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong><button type="button" class="btn btn-ghost btn-icon" data-daycal-month="1" aria-label="Next month">&rsaquo;</button></div>
     <div class="cal-grid" role="group" aria-label="Days">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<span class="cal-dow" aria-hidden="true">${d}</span>`).join('')}${cells.join('')}</div>
-    <p class="caption">A dot means games that day. Days without games cannot be opened.</p>`;
+    <p class="caption">A dot means games that day. You can open any day, even one with no games yet.</p>`;
 }
 function closeDayPop() {
   view.dayOpen = false;
@@ -170,10 +170,12 @@ function closeDayPop() {
   const b = $('#grid-day-button'); if (b) b.setAttribute('aria-expanded', 'false');
 }
 function gridHtml(shown) {
-  const days = [...new Set(shown.map((g) => g.date))].sort();
-  if (!days.length) return '';
+  const gameDays = [...new Set(shown.map((g) => g.date))].sort();
+  if (!gameDays.length) return '';
+  // A day picked from the calendar may have no games yet; it still takes part in Previous day / Next day.
+  const days = ASSIGN && view.dayFree && !gameDays.includes(view.gridDay) ? [...gameDays, view.gridDay].sort() : gameDays;
   const index = days.indexOf(view.gridDay);
-  view.gridDays = days;
+  view.gridDays = gameDays;
   $('#grid-nav').hidden = false;
   $('#grid-nav').innerHTML = `<button type="button" class="btn btn-secondary" data-grid-step="-1" ${index === 0 ? 'disabled' : ''} aria-label="Previous day with games">Previous day</button>
     <label class="sr-only" for="grid-day">Day</label>
@@ -291,7 +293,7 @@ function drawBoltPanel() {
       <p class="caption" id="bolt-count" role="status"></p>
       <ul class="bolt-list" id="bolt-list"></ul>`;
   }
-  const days = view.allDays || [];
+  const days = [...new Set([...(view.allDays || []), ...(view.gridDay ? [view.gridDay] : [])])].sort();
   $('#bolt-day', panel).innerHTML = days.map((d) => `<option value="${d}"${d === view.gridDay ? ' selected' : ''}>${esc(dayText(d))}</option>`).join('');
   $('#bolt-day', panel).disabled = !days.length;
   $('#bolt-help', panel).textContent = !view.gridDay ? 'Add games to start assigning.'
@@ -445,7 +447,7 @@ async function removeFromGame(slotId, button) {
 // The day the referee panel and the calendar work on: the next day with games, unless one was chosen.
 function chooseDay(shown) {
   const days = [...new Set(shown.map((g) => g.date))].sort();
-  if (!days.includes(view.gridDay)) view.gridDay = days.length ? days.find((d) => d >= isoDay(new Date())) || days[days.length - 1] : '';
+  if (!(ASSIGN && view.dayFree && view.gridDay) && !days.includes(view.gridDay)) view.gridDay = days.length ? days.find((d) => d >= isoDay(new Date())) || days[days.length - 1] : '';
   return days;
 }
 
@@ -1231,10 +1233,11 @@ function main() {
       return;
     }
     const pick = event.target.closest('[data-day-pick]');
-    if (pick) { view.gridDay = pick.dataset.dayPick; view.dayOpen = false; render(); focusKey('mode-grid'); return; }
+    if (pick) { view.gridDay = pick.dataset.dayPick; view.dayFree = true; view.dayOpen = false; render(); focusKey('mode-grid'); return; }
     const step = event.target.closest('[data-grid-step]');
     if (!step) return;
-    const days = [...new Set(Filters.filterGames(view.games, view.f, view.distances).map((g) => g.date))].sort();
+    const gameDays = [...new Set(Filters.filterGames(view.games, view.f, view.distances).map((g) => g.date))].sort();
+    const days = ASSIGN && view.dayFree && !gameDays.includes(view.gridDay) ? [...gameDays, view.gridDay].sort() : gameDays;
     view.gridDay = days[Math.max(0, Math.min(days.length - 1, days.indexOf(view.gridDay) + Number(step.dataset.gridStep)))];
     render();
     focusKey('mode-grid');
