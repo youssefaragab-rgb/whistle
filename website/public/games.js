@@ -80,7 +80,7 @@ const gridSlot = (s, game) => {
       : '<span class="slot-name muted">Open</span>';
   } else if (s.draft) {
     const name = s.draft.ref.name;
-    inner = `<span class="gslot-who"><span class="slot-who-name"><span class="slot-name" title="${esc(`${name}: waiting to be published`)}">${esc(name)}</span>${removeButton(s, game, name)}</span><span class="draft-tag" title="Not published yet: ${esc(name)} has not been told">To publish</span></span>`;
+    inner = `<span class="gslot-who"><span class="slot-who-name"><span class="slot-name" title="${esc(`${name}: waiting to be published`)}">${esc(name)}</span>${removeButton(s, game, name)}</span></span>`;
   } else if (s.declined) {
     // Turned the game down: stays red until it is offered to someone again or the x clears it. If a referee is picked, they can still be assigned here.
     const name = s.declined.ref.name;

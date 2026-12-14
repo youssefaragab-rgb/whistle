@@ -656,3 +656,5 @@ dialog.confirm::backdrop { background: color-mix(in srgb, var(--nav) 55%, transp
 /* The Assign button is calm: a white button with a dark outline, so it does not shout like the main (red) actions or look like a blue state. */
 [data-page="Assign"] .btn-assign { background: var(--surface-200); color: var(--ink); border: 1.5px solid var(--ink); }
 [data-page="Assign"] .btn-assign:hover { background: var(--surface-300); }
+/* A name waiting to be published shows in full (it wraps instead of being cut off). */
+[data-page="Assign"] .gslot-draft .slot-name { white-space: normal; overflow: visible; line-height: 1.15; }
