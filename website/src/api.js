@@ -1347,8 +1347,12 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   const GENDERS = ['male', 'female', 'coed'];
   const organizationsFor = (leagueId) => {
     const divisions = db.prepare('SELECT id, organization_id, name, age, level, gender FROM divisions WHERE league_id = ? ORDER BY age, name COLLATE NOCASE, id').all(leagueId);
+    const positions = db.prepare('SELECT organization_id, crew_size, name FROM crew_positions WHERE league_id = ? ORDER BY crew_size, slot').all(leagueId);
     return db.prepare('SELECT id, name, max_referees AS maxReferees, created_at AS createdAt FROM organizations WHERE league_id = ? ORDER BY name COLLATE NOCASE').all(leagueId)
-      .map((o) => ({ ...o, divisions: divisions.filter((d) => d.organization_id === o.id).map(({ organization_id, ...d }) => d) }));
+      .map((o) => ({ ...o,
+        // crews[0] is the one-referee game, crews[1] the two-referee game, and so on (empty for organizations saved before positions existed)
+        crews: Array.from({ length: positions.filter((p) => p.organization_id === o.id).at(-1)?.crew_size || 0 }, (_, i) => positions.filter((p) => p.organization_id === o.id && p.crew_size === i + 1).map((p) => p.name)),
+        divisions: divisions.filter((d) => d.organization_id === o.id).map(({ organization_id, ...d }) => d) }));
   };
   const divisionFields = (raw) => {
     if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Each division needs a name and an age.');
@@ -1359,7 +1363,15 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
   route('GET', '/api/organizations', 'assignor', async ({ user }) => ({ organizations: organizationsFor(user.league_id) }));
   route('POST', '/api/organizations', 'assignor', async ({ body, user }) => {
     const name = text(body.name, 'Name', { max: 60 });
-    const maxReferees = whole(body.maxReferees, 'Maximum referees', { min: 1, max: 10000 });
+    const maxReferees = whole(body.maxReferees, 'Most referees on a game', { min: 1, max: 10 });
+    // One row per crew size: row 1 has one position name, row 2 has two, up to the most referees on a game.
+    if (!Array.isArray(body.crews) || body.crews.length !== maxReferees) throw new HttpError(400, `Name the positions for each crew size, 1 to ${maxReferees}.`);
+    const crews = body.crews.map((row, i) => {
+      if (!Array.isArray(row) || row.length !== i + 1) throw new HttpError(400, `Row ${i + 1} needs ${i + 1} position ${i ? 'names' : 'name'}.`);
+      const names = row.map((n) => text(n, `A position name in row ${i + 1}`, { max: 40 }));
+      if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) throw new HttpError(400, `Row ${i + 1} has the same position name twice.`);
+      return names;
+    });
     if (!Array.isArray(body.divisions) || !body.divisions.length) throw new HttpError(400, 'Add at least one division.');
     if (body.divisions.length > 40) throw new HttpError(400, 'An organization can have at most 40 divisions.');
     const divisions = body.divisions.map(divisionFields);
@@ -1375,6 +1387,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       const orgId = Number(db.prepare('INSERT INTO organizations (league_id, name, max_referees, created_at) VALUES (?, ?, ?, ?)').run(user.league_id, name, maxReferees, now()).lastInsertRowid);
       const insert = db.prepare('INSERT INTO divisions (organization_id, league_id, name, age, level, gender) VALUES (?, ?, ?, ?, ?, ?)');
       for (const d of divisions) insert.run(orgId, user.league_id, d.name, d.age, d.level, d.gender);
+      const place = db.prepare('INSERT INTO crew_positions (organization_id, league_id, crew_size, slot, name) VALUES (?, ?, ?, ?, ?)');
+      crews.forEach((names, i) => names.forEach((n, slot) => place.run(orgId, user.league_id, i + 1, slot + 1, n)));
     });
     return { status: 201, data: { organizations: organizationsFor(user.league_id) } };
   });

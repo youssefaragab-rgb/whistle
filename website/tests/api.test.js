@@ -2215,15 +2215,19 @@ test('a declined offer shows red to the assignor until offered again or cleared,
 
 test('organizations and their divisions: assignors add them, checks apply, another league and referees cannot reach them', async () => {
   const w = await world();
-  const good = { name: 'Valley Club', maxReferees: 40, divisions: [
+  const crews = [['Referee'], ['Referee', 'Assistant 1'], ['Referee', 'Assistant 1', 'Assistant 2'], ['Referee', 'Assistant 1', 'Assistant 2', 'Fourth']];
+  const good = { name: 'Valley Club', maxReferees: 4, crews, divisions: [
     { name: 'U13 MLS Next', age: 13, level: 'MLS Next', gender: '' },
     { name: 'U13 Boys', age: 13, level: '', gender: 'male' }] };
   const made = await w.boss.post('/api/organizations', good);
   assert.equal(made.status, 201);
   assert.equal(made.data.organizations[0].divisions.length, 2);
-  assert.equal(made.data.organizations[0].maxReferees, 40);
+  assert.equal(made.data.organizations[0].maxReferees, 4);
+  assert.deepEqual(made.data.organizations[0].crews, crews);
   assert.equal(made.data.organizations[0].divisions.find((d) => d.name === 'U13 Boys').gender, 'male');
-  for (const bad of [{ ...good, name: '' }, { ...good, name: 'Other', maxReferees: 0 }, { ...good, name: 'Other', divisions: [] },
+  for (const bad of [{ ...good, name: '' }, { ...good, name: 'Other', maxReferees: 0 }, { ...good, name: 'Other', maxReferees: 11 },
+    { ...good, name: 'Other', crews: crews.slice(0, 3) }, { ...good, name: 'Other', crews: [['Referee'], ['Referee'], crews[2], crews[3]] },
+    { ...good, name: 'Other', crews: [['Referee'], ['Referee', 'referee'], crews[2], crews[3]] }, { ...good, name: 'Other', crews: [[''], crews[1], crews[2], crews[3]] }, { ...good, name: 'Other', divisions: [] },
     { ...good, name: 'Other', divisions: [{ name: 'X', age: 3 }] }, { ...good, name: 'Other', divisions: [{ name: 'X', age: 12, gender: 'robot' }] },
     { ...good, name: 'Other', divisions: [{ name: 'X', age: 12 }, { name: 'x', age: 12 }] }]) {
     assert.equal((await w.boss.post('/api/organizations', bad)).status, 400, JSON.stringify(bad).slice(0, 60));

@@ -228,6 +228,16 @@ const MIGRATIONS = [
      gender TEXT NOT NULL DEFAULT '' CHECK (gender IN ('', 'male', 'female', 'coed'))
    );
    CREATE INDEX divisions_by_org ON divisions (organization_id);`,
+  // 18: the positions on a game for each crew size. For an organization whose games use up to 4 referees there are 4 rows: row 1 is a one-referee
+  // game (one position name), row 2 a two-referee game (two names), and so on. max_referees now means "most referees on one game".
+  `CREATE TABLE crew_positions (
+     organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     crew_size INTEGER NOT NULL,
+     slot INTEGER NOT NULL,
+     name TEXT NOT NULL,
+     PRIMARY KEY (organization_id, crew_size, slot)
+   );`,
 ];
 
 function open(file) {
