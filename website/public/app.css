@@ -698,3 +698,6 @@ dialog.confirm::backdrop { background: color-mix(in srgb, var(--nav) 55%, transp
 .sheet-grid .row-tools .btn:hover:not(:disabled) { color: var(--accent); }
 .sheet-grid .row-tools .btn:disabled { opacity: .35; }
 .division-sheet { max-height: none; }
+
+.levels-grid th:nth-child(2) { width: 140px; }
+.levels-grid th:nth-child(1) { width: auto; }

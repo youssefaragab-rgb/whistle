@@ -243,6 +243,16 @@ const MIGRATIONS = [
   `ALTER TABLE divisions ADD COLUMN period_type TEXT NOT NULL DEFAULT '' CHECK (period_type IN ('', 'halves', 'periods', 'quarters'));
    ALTER TABLE divisions ADD COLUMN period_minutes INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE divisions ADD COLUMN total_minutes INTEGER NOT NULL DEFAULT 0;`,
+  // 20: levels replace divisions for new organizations. A level is a name and a difficulty number from 150 (the hardest games, for the top referees)
+  // to 400 (easy games an amateur can center), in steps of 50. Divisions saved earlier are kept as they were.
+  `CREATE TABLE levels (
+     id INTEGER PRIMARY KEY,
+     organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     name TEXT NOT NULL,
+     rating INTEGER NOT NULL CHECK (rating BETWEEN 150 AND 400 AND rating % 50 = 0)
+   );
+   CREATE INDEX levels_by_org ON levels (organization_id);`,
 ];
 
 function open(file) {

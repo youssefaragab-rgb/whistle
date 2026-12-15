@@ -2213,28 +2213,23 @@ test('a declined offer shows red to the assignor until offered again or cleared,
   await w.close();
 });
 
-test('organizations and their divisions: assignors add them, checks apply, another league and referees cannot reach them', async () => {
+test('organizations and their levels: assignors add them, checks apply, another league and referees cannot reach them', async () => {
   const w = await world();
   const crews = [['Referee'], ['Referee', 'Assistant 1'], ['Referee', 'Assistant 1', 'Assistant 2'], ['Referee', 'Assistant 1', 'Assistant 2', 'Fourth']];
-  const good = { name: 'Valley Club', maxReferees: 4, crews, divisions: [
-    { name: 'U13 MLS Next', age: 13, gender: '', periodType: 'halves', periodMinutes: 35, totalMinutes: 80 },
-    { name: 'U13 Boys', age: 13, gender: 'male', periodType: 'quarters', periodMinutes: 12, totalMinutes: 60 }] };
+  const good = { name: 'Valley Club', maxReferees: 4, crews, levels: [
+    { name: 'MLS Next', rating: 150 },
+    { name: 'Rec', rating: 350 }] };
   const made = await w.boss.post('/api/organizations', good);
   assert.equal(made.status, 201);
-  assert.equal(made.data.organizations[0].divisions.length, 2);
+  assert.deepEqual(made.data.organizations[0].levels.map((l) => [l.name, l.rating]), [['MLS Next', 150], ['Rec', 350]]);
   assert.equal(made.data.organizations[0].maxReferees, 4);
   assert.deepEqual(made.data.organizations[0].crews, crews);
-  const boys = made.data.organizations[0].divisions.find((d) => d.name === 'U13 Boys');
-  assert.equal(boys.gender, 'male');
-  assert.deepEqual([boys.periodType, boys.periodMinutes, boys.totalMinutes], ['quarters', 12, 60]);
   for (const bad of [{ ...good, name: '' }, { ...good, name: 'Other', maxReferees: 0 }, { ...good, name: 'Other', maxReferees: 11 },
     { ...good, name: 'Other', crews: crews.slice(0, 3) }, { ...good, name: 'Other', crews: [['Referee'], ['Referee'], crews[2], crews[3]] },
-    { ...good, name: 'Other', crews: [['Referee'], ['Referee', 'referee'], crews[2], crews[3]] }, { ...good, name: 'Other', crews: [[''], crews[1], crews[2], crews[3]] }, { ...good, name: 'Other', divisions: [] },
-    { ...good, name: 'Other', divisions: [{ name: 'X', age: 3, periodType: 'halves', periodMinutes: 30, totalMinutes: 70 }] }, { ...good, name: 'Other', divisions: [{ name: 'X', age: 12, gender: 'robot', periodType: 'halves', periodMinutes: 30, totalMinutes: 70 }] },
-    { ...good, name: 'Other', divisions: [{ name: 'X', age: 12, periodType: 'halves', periodMinutes: 30, totalMinutes: 70 }, { name: 'x', age: 12, periodType: 'halves', periodMinutes: 30, totalMinutes: 70 }] },
-    { ...good, name: 'Other', divisions: [{ name: 'X', age: 12, periodType: 'thirds', periodMinutes: 30, totalMinutes: 70 }] },
-    { ...good, name: 'Other', divisions: [{ name: 'X', age: 12, periodType: 'halves', periodMinutes: 30, totalMinutes: 20 }] },
-    { ...good, name: 'Other', divisions: [{ name: 'X', age: 12, periodType: 'halves', totalMinutes: 70 }] }]) {
+    { ...good, name: 'Other', crews: [['Referee'], ['Referee', 'referee'], crews[2], crews[3]] }, { ...good, name: 'Other', crews: [[''], crews[1], crews[2], crews[3]] },
+    { ...good, name: 'Other', levels: [] }, { ...good, name: 'Other', levels: [{ name: 'X', rating: 100 }] }, { ...good, name: 'Other', levels: [{ name: 'X', rating: 175 }] },
+    { ...good, name: 'Other', levels: [{ name: 'X', rating: 450 }] }, { ...good, name: 'Other', levels: [{ name: '', rating: 200 }] },
+    { ...good, name: 'Other', levels: [{ name: 'X', rating: 200 }, { name: 'x', rating: 250 }] }]) {
     assert.equal((await w.boss.post('/api/organizations', bad)).status, 400, JSON.stringify(bad).slice(0, 60));
   }
   assert.equal((await w.boss.post('/api/organizations', { ...good, name: 'valley club' })).status, 409, 'same name');
