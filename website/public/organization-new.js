@@ -3,7 +3,7 @@
 const STEPS = ['Basics', 'Positions', 'Divisions'];
 const HINTS = ['Referee', 'Assistant 1', 'Assistant 2', 'Fourth official', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'];
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
-const state = { step: 0, name: '', max: '', crews: [], divisions: [{ name: '', age: '', level: '', gender: '' }], error: '' };
+const state = { step: 0, name: '', max: '', crews: [], divisions: [], error: '' };
 
 const crewRow = (size) => `<fieldset class="crew-row">
   <legend>${size === 1 ? '1 referee' : `${size} referees`}</legend>
@@ -11,14 +11,21 @@ const crewRow = (size) => `<fieldset class="crew-row">
   <div class="crew-inputs">${Array.from({ length: size }, (_, k) => `<label class="field">Position ${k + 1}<input class="input" data-crew="${size - 1}" data-slot="${k}" maxlength="40" placeholder="${HINTS[k]}" autocomplete="off" value="${esc((state.crews[size - 1] || [])[k] || '')}"></label>`).join('')}</div>
 </fieldset>`;
 
-const divisionRow = (d, i) => `<fieldset class="division-row" data-division="${i}">
-  <legend class="sr-only">Division ${i + 1}</legend>
-  <label class="field">Division name<input class="input" data-f="name" maxlength="60" placeholder="U13 MLS Next" autocomplete="off" value="${esc(d.name)}"></label>
-  <label class="field">Age<input class="input" data-f="age" type="number" inputmode="numeric" min="4" max="23" placeholder="13" value="${esc(d.age)}"></label>
-  <label class="field">Level (optional)<input class="input" data-f="level" maxlength="40" placeholder="MLS Next" autocomplete="off" value="${esc(d.level)}"></label>
-  <label class="field">Gender (optional)<select class="input" data-f="gender">${[['', 'Any'], ['male', 'Male'], ['female', 'Female'], ['coed', 'Coed']].map(([v, t]) => `<option value="${v}"${d.gender === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-  ${state.divisions.length > 1 ? `<button type="button" class="btn btn-ghost" data-remove="${i}" aria-label="Remove division ${i + 1}">Remove</button>` : ''}
-</fieldset>`;
+const blankDivision = () => ({ name: '', age: '', gender: '', periodType: 'halves', periodMinutes: '', totalMinutes: '' });
+const opts = (list, value) => list.map(([v, t]) => `<option value="${v}"${value === v ? ' selected' : ''}>${t}</option>`).join('');
+const cell = (i, f, label, attrs, value) => `<td><input class="input" data-f="${f}" aria-label="${label}, division ${i + 1}" ${attrs} value="${esc(value)}"></td>`;
+
+// One row per division, like a spreadsheet: type straight into the cells.
+const divisionRow = (d, i) => `<tr data-division="${i}">
+  ${cell(i, 'name', 'Division name', 'maxlength="60" placeholder="U13 MLS Next" autocomplete="off"', d.name)}
+  ${cell(i, 'age', 'Age', 'type="number" inputmode="numeric" min="4" max="23" placeholder="13"', d.age)}
+  <td><select class="input" data-f="gender" aria-label="Gender, division ${i + 1}">${opts([['', 'Any'], ['male', 'Male'], ['female', 'Female'], ['coed', 'Coed']], d.gender)}</select></td>
+  <td><select class="input" data-f="periodType" aria-label="Game periods, division ${i + 1}">${opts([['halves', 'Halves'], ['periods', 'Periods'], ['quarters', 'Quarters']], d.periodType)}</select></td>
+  ${cell(i, 'periodMinutes', 'Period length in minutes', 'type="number" inputmode="numeric" min="1" max="120" placeholder="35"', d.periodMinutes)}
+  ${cell(i, 'totalMinutes', 'Total duration in minutes', 'type="number" inputmode="numeric" min="1" max="300" placeholder="80"', d.totalMinutes)}
+  <td class="row-tools"><button type="button" class="btn btn-ghost btn-icon" data-duplicate="${i}" title="Duplicate this row" aria-label="Duplicate division ${i + 1}">${icon('copy')}</button>
+    <button type="button" class="btn btn-ghost btn-icon" data-remove="${i}" title="Delete this row" aria-label="Delete division ${i + 1}"${state.divisions.length === 1 ? ' disabled' : ''}>${icon('trash')}</button></td>
+</tr>`;
 
 const PANES = [
   () => `<h2>Name and crew size</h2>
@@ -29,9 +36,10 @@ const PANES = [
     <p class="muted">One row for each crew size. Row 1 is a game with one referee, row 2 a game with two, and so on. Only name the positions.</p>
     ${Array.from({ length: Number(state.max) }, (_, i) => crewRow(i + 1)).join('')}`,
   () => `<h2>Divisions</h2>
-    <p class="muted">A division is an age, plus a level and a gender if they matter. Split by gender only when boys and girls games are paid differently.</p>
-    <div class="stack" id="divisions">${state.divisions.map(divisionRow).join('')}</div>
-    <div><button type="button" class="btn btn-secondary" id="add-division">Add new division</button></div>`,
+    <p class="muted">A division is an age, plus a gender if it matters. Split by gender only when boys and girls games are paid differently. <strong>Period length</strong> is one half, quarter or period. <strong>Total duration</strong> is the whole game including the break, and it is the time a game takes up on the calendar.</p>
+    <div class="sheet-wrap division-sheet"><table class="sheet-grid"><thead><tr><th scope="col">Division name</th><th scope="col">Age</th><th scope="col">Gender <span class="muted">(optional)</span></th><th scope="col">Game periods</th><th scope="col">Period length (min)</th><th scope="col">Total duration (min)</th><th scope="col"><span class="sr-only">Row actions</span></th></tr></thead>
+    <tbody id="divisions">${state.divisions.map(divisionRow).join('')}</tbody></table></div>
+    <div><button type="button" class="btn btn-secondary" id="add-division">${icon('plus')}Add new division</button></div>`,
 ];
 
 function draw(focus) {
@@ -50,7 +58,7 @@ function draw(focus) {
 function collect() {
   if (state.step === 0) { state.name = $('#org-name').value.trim(); state.max = $('#org-max').value.trim(); }
   if (state.step === 1) all('[data-crew]').forEach((i) => { (state.crews[Number(i.dataset.crew)] ||= [])[Number(i.dataset.slot)] = i.value.trim(); });
-  if (state.step === 2) state.divisions = all('[data-division]').map((row) => Object.fromEntries(['name', 'age', 'level', 'gender'].map((k) => [k, $(`[data-f=${k}]`, row).value.trim()])));
+  if (state.step === 2) state.divisions = all('[data-division]').map((row) => Object.fromEntries(['name', 'age', 'gender', 'periodType', 'periodMinutes', 'totalMinutes'].map((k) => [k, $(`[data-f=${k}]`, row).value.trim()])));
 }
 
 function check() {
@@ -71,6 +79,11 @@ function check() {
       const age = Number(d.age);
       if (!d.name) return `Division ${i + 1} needs a name.`;
       if (!d.age || !Number.isInteger(age) || age < 4 || age > 23) return `Division ${i + 1} needs an age between 4 and 23.`;
+      const period = Number(d.periodMinutes);
+      const total = Number(d.totalMinutes);
+      if (!d.periodMinutes || !Number.isInteger(period) || period < 1 || period > 120) return `Division ${i + 1} needs a period length in minutes (1 to 120).`;
+      if (!d.totalMinutes || !Number.isInteger(total) || total < 1 || total > 300) return `Division ${i + 1} needs a total duration in minutes (1 to 300).`;
+      if (total < period) return `Division ${i + 1}: the total duration cannot be shorter than one period.`;
     }
   }
   return '';
@@ -79,7 +92,7 @@ function check() {
 async function save() {
   const max = Number(state.max);
   const crews = Array.from({ length: max }, (_, i) => Array.from({ length: i + 1 }, (_, k) => state.crews[i][k]));
-  const divisions = state.divisions.map((d) => ({ name: d.name, age: Number(d.age), level: d.level, gender: d.gender }));
+  const divisions = state.divisions.map((d) => ({ name: d.name, age: Number(d.age), gender: d.gender, periodType: d.periodType, periodMinutes: Number(d.periodMinutes), totalMinutes: Number(d.totalMinutes) }));
   await busy($('[type=submit]'), async () => {
     try { await api.post('/api/organizations', { name: state.name, maxReferees: max, crews, divisions }); } catch (e) { state.error = e.message; return draw(); }
     sessionStorage.setItem('whistle-flash', `${state.name} was added.`);
@@ -96,14 +109,16 @@ async function main() {
     collect();
     state.error = check();
     if (state.error) return draw(state.step === 1 ? null : null);
-    if (state.step < STEPS.length - 1) { state.step += 1; return draw(); }
+    if (state.step < STEPS.length - 1) { state.step += 1; if (state.step === 2 && !state.divisions.length) state.divisions.push(blankDivision()); return draw(); }
     await save();
   });
   form.addEventListener('click', (event) => {
     if (event.target.closest('#back')) { collect(); state.error = ''; state.step -= 1; return draw(); }
-    if (event.target.closest('#add-division')) { collect(); state.divisions.push({ name: '', age: '', level: '', gender: '' }); draw(); return all('[data-f=name]').pop().focus(); }
+    if (event.target.closest('#add-division')) { collect(); state.divisions.push(blankDivision()); draw(); return all('[data-f=name]').pop().focus(); }
+    const copy = event.target.closest('[data-duplicate]');
+    if (copy) { collect(); const at = Number(copy.dataset.duplicate); state.divisions.splice(at + 1, 0, { ...state.divisions[at] }); draw(); return all('[data-f=name]')[at + 1].focus(); }
     const remove = event.target.closest('[data-remove]');
-    if (remove) { collect(); state.divisions.splice(Number(remove.dataset.remove), 1); draw('#add-division'); }
+    if (remove) { collect(); const at = Number(remove.dataset.remove); state.divisions.splice(at, 1); draw(`[data-division="${Math.min(at, state.divisions.length - 1)}"] [data-remove]`); }
   });
 }
 

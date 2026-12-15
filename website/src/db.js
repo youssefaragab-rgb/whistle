@@ -238,6 +238,11 @@ const MIGRATIONS = [
      name TEXT NOT NULL,
      PRIMARY KEY (organization_id, crew_size, slot)
    );`,
+  // 19: how a game is played, per division: halves, periods or quarters; how long each one is; and the total minutes the game takes up on
+  // the calendar (this includes the break, so the half time can be worked out). Divisions saved before this have 0 and an empty type.
+  `ALTER TABLE divisions ADD COLUMN period_type TEXT NOT NULL DEFAULT '' CHECK (period_type IN ('', 'halves', 'periods', 'quarters'));
+   ALTER TABLE divisions ADD COLUMN period_minutes INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE divisions ADD COLUMN total_minutes INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 function open(file) {

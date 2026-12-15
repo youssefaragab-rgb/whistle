@@ -1,4 +1,4 @@
-// Assignor: Organizations page. An organization is a club or competition you assign for; its divisions (age, optional level, optional gender)
+// Assignor: Organizations page. An organization is a club or competition you assign for; its divisions (age, optional gender, how the game is played)
 // are what pay is set by. Needs client.js, common.js and ui.js first.
 let orgs = [];
 const GENDER_TEXT = { male: 'Male', female: 'Female', coed: 'Coed' };
@@ -10,8 +10,8 @@ function renderList() {
           <button type="button" class="btn btn-ghost" data-delete="${o.id}" data-name="${esc(o.name)}" aria-label="Delete ${esc(o.name)}">Delete</button></div>
         ${o.crews.length ? `<div class="table-wrap"><table><caption class="sr-only">Positions of ${esc(o.name)}</caption><thead><tr><th scope="col">Referees on the game</th><th scope="col">Positions</th></tr></thead><tbody>${o.crews.map((c, i) => `<tr><th scope="row">${i + 1}</th><td>${c.map(esc).join(', ')}</td></tr>`).join('')}</tbody></table></div>` : ''}
         <div class="table-wrap"><table><caption class="sr-only">Divisions of ${esc(o.name)}</caption>
-          <thead><tr><th scope="col">Division</th><th scope="col">Age</th><th scope="col">Level</th><th scope="col">Gender</th></tr></thead>
-          <tbody>${o.divisions.map((d) => `<tr><th scope="row">${esc(d.name)}</th><td>U${d.age}</td><td>${d.level ? esc(d.level) : '<span class="muted">—</span>'}</td><td>${d.gender ? GENDER_TEXT[d.gender] : '<span class="muted">Any</span>'}</td></tr>`).join('')}</tbody></table></div>
+          <thead><tr><th scope="col">Division</th><th scope="col">Age</th><th scope="col">Gender</th><th scope="col">Game</th><th scope="col">Total</th></tr></thead>
+          <tbody>${o.divisions.map((d) => `<tr><th scope="row">${esc(d.name)}</th><td>U${d.age}</td><td>${d.gender ? GENDER_TEXT[d.gender] : '<span class="muted">Any</span>'}</td><td>${d.periodType ? `${d.periodMinutes}-min ${d.periodType}` : '<span class="muted">—</span>'}</td><td>${d.totalMinutes ? `${d.totalMinutes} min` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div>
       </section>`).join('')
     : `<div class="card empty"><h2>No organizations yet</h2><p class="muted">Add the clubs or competitions you assign for, and the divisions each one pays by.</p><a class="btn btn-cta" href="/organizations/new">New organization</a></div>`;
 }

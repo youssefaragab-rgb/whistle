@@ -1345,8 +1345,9 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
 
   /* ---------- organizations and their divisions (assignor) ---------- */
   const GENDERS = ['male', 'female', 'coed'];
+  const PERIOD_TYPES = ['halves', 'periods', 'quarters'];
   const organizationsFor = (leagueId) => {
-    const divisions = db.prepare('SELECT id, organization_id, name, age, level, gender FROM divisions WHERE league_id = ? ORDER BY age, name COLLATE NOCASE, id').all(leagueId);
+    const divisions = db.prepare('SELECT id, organization_id, name, age, level, gender, period_type AS periodType, period_minutes AS periodMinutes, total_minutes AS totalMinutes FROM divisions WHERE league_id = ? ORDER BY age, name COLLATE NOCASE, id').all(leagueId);
     const positions = db.prepare('SELECT organization_id, crew_size, name FROM crew_positions WHERE league_id = ? ORDER BY crew_size, slot').all(leagueId);
     return db.prepare('SELECT id, name, max_referees AS maxReferees, created_at AS createdAt FROM organizations WHERE league_id = ? ORDER BY name COLLATE NOCASE').all(leagueId)
       .map((o) => ({ ...o,
@@ -1358,7 +1359,12 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Each division needs a name and an age.');
     const gender = raw.gender === undefined || raw.gender === null ? '' : raw.gender;
     if (gender !== '' && !GENDERS.includes(gender)) throw new HttpError(400, 'Gender must be male, female, coed, or left empty.');
-    return { name: text(raw.name, 'Division name', { max: 60 }), age: whole(raw.age, 'Age', { min: 4, max: 23 }), level: text(raw.level, 'Level', { max: 40, optional: true }), gender };
+    if (!PERIOD_TYPES.includes(raw.periodType)) throw new HttpError(400, 'Choose halves, periods or quarters for each division.');
+    const periodMinutes = whole(raw.periodMinutes, 'Period length', { min: 1, max: 120 });
+    const totalMinutes = whole(raw.totalMinutes, 'Total duration', { min: 1, max: 300 });
+    if (totalMinutes < periodMinutes) throw new HttpError(400, 'Total duration cannot be shorter than one period.');
+    // Level is not asked for yet (it comes later), so it is not stored.
+    return { name: text(raw.name, 'Division name', { max: 60 }), age: whole(raw.age, 'Age', { min: 4, max: 23 }), level: '', gender, periodType: raw.periodType, periodMinutes, totalMinutes };
   };
   route('GET', '/api/organizations', 'assignor', async ({ user }) => ({ organizations: organizationsFor(user.league_id) }));
   route('POST', '/api/organizations', 'assignor', async ({ body, user }) => {
@@ -1385,8 +1391,8 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     if (db.prepare('SELECT 1 FROM organizations WHERE league_id = ? AND name = ? COLLATE NOCASE').get(user.league_id, name)) throw new HttpError(409, `You already have an organization called "${name}".`);
     transaction(db, () => {
       const orgId = Number(db.prepare('INSERT INTO organizations (league_id, name, max_referees, created_at) VALUES (?, ?, ?, ?)').run(user.league_id, name, maxReferees, now()).lastInsertRowid);
-      const insert = db.prepare('INSERT INTO divisions (organization_id, league_id, name, age, level, gender) VALUES (?, ?, ?, ?, ?, ?)');
-      for (const d of divisions) insert.run(orgId, user.league_id, d.name, d.age, d.level, d.gender);
+      const insert = db.prepare('INSERT INTO divisions (organization_id, league_id, name, age, level, gender, period_type, period_minutes, total_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const d of divisions) insert.run(orgId, user.league_id, d.name, d.age, d.level, d.gender, d.periodType, d.periodMinutes, d.totalMinutes);
       const place = db.prepare('INSERT INTO crew_positions (organization_id, league_id, crew_size, slot, name) VALUES (?, ?, ?, ?, ?)');
       crews.forEach((names, i) => names.forEach((n, slot) => place.run(orgId, user.league_id, i + 1, slot + 1, n)));
     });

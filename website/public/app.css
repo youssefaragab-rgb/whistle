@@ -682,9 +682,19 @@ dialog.confirm::backdrop { background: color-mix(in srgb, var(--nav) 55%, transp
 .step-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid var(--border-strong); font-weight: 700; }
 .steps li[aria-current="step"] .step-n { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
 .steps li.is-done .step-n { background: var(--teal); border-color: var(--teal); color: var(--on-brand); }
-.wizard { max-width: 760px; padding: var(--space-5); }
+.wizard { max-width: 1040px; padding: var(--space-5); }
 .wizard-actions { justify-content: space-between; }
 .crew-row { margin: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-100); min-width: 0; }
 .crew-row legend { padding: 0 var(--space-2); font: 700 16px/1.2 var(--font-sans); }
 .crew-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-2); margin-top: var(--space-2); }
-.wizard .division-row { grid-template-columns: 100px minmax(0, 1fr) minmax(0, 1fr); }
+.sheet-grid { table-layout: fixed; font-size: 14px; }
+.sheet-grid th { padding: 10px var(--space-2); background: var(--surface-300); font-size: 12px; line-height: 1.2; vertical-align: bottom; }
+.sheet-grid td { padding: 4px var(--space-1); vertical-align: middle; border-top: 1px solid var(--border); }
+.sheet-grid .input { min-width: 0; width: 100%; padding-left: 8px; padding-right: 4px; }
+.sheet-grid th:nth-child(2) { width: 72px; } .sheet-grid th:nth-child(3) { width: 104px; } .sheet-grid th:nth-child(4) { width: 118px; } .sheet-grid th:nth-child(5), .sheet-grid th:nth-child(6) { width: 96px; }
+.sheet-grid th:nth-child(7) { width: 100px; }
+.sheet-grid .row-tools {  white-space: nowrap; text-align: right; }
+.sheet-grid .row-tools .btn { color: var(--ink-muted); }
+.sheet-grid .row-tools .btn:hover:not(:disabled) { color: var(--accent); }
+.sheet-grid .row-tools .btn:disabled { opacity: .35; }
+.division-sheet { max-height: none; }
