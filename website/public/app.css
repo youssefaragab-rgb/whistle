@@ -719,10 +719,22 @@ dialog.confirm::backdrop { background: color-mix(in srgb, var(--nav) 55%, transp
 .inline-field:focus-within { outline: 2px solid var(--brand); outline-offset: 1px; }
 .inline-field > span { flex: none; font: 600 12px/1 var(--font-sans); color: var(--ink-muted); white-space: nowrap; }
 .inline-field input, .inline-field select { flex: 1; min-width: 0; width: 100%; height: 40px; padding: 0 var(--space-1); border: 0; outline: 0; background: transparent; font: inherit; color: var(--ink); }
-.age-field { width: 124px; } .level-field { flex: 1 1 200px; } .gender-field { width: 150px; } .refs-field { width: 140px; }
+.age-field { width: 108px; } .level-field { flex: 1 1 120px; } .gender-field { width: 132px; } .refs-field { width: 136px; }
 .amt-field { flex: 1 1 150px; }
-.btn-small { min-height: 44px; padding: 0 var(--space-3); }
+.btn-small { min-height: 44px; padding: 0 var(--space-2); white-space: nowrap; }
+.game-head .inline-field { padding-left: var(--space-2); }
+.game-head { gap: var(--space-1) var(--space-2); }
 .pay-game .row-tools { margin-left: auto; width: auto; display: inline-flex; white-space: nowrap; }
 .pay-row .row-tools { margin-left: auto; }
 .pay-row .row-tools .btn:hover:not(:disabled), .game-head .row-tools .btn:hover:not(:disabled) { color: var(--accent); }
 .pay-row .row-tools .btn:disabled, .game-head .row-tools .btn:disabled { opacity: .35; }
+.game-toggle { min-width: 44px; color: var(--ink); }
+.game-toggle .icon { transition: transform .15s; }
+.is-collapsed .game-toggle .icon { transform: rotate(-90deg); }
+.pay-game.is-collapsed { background: var(--surface-300); border-color: var(--border); border-left-color: var(--border); filter: grayscale(1); opacity: .62; }
+.pay-game.is-collapsed:focus-within, .pay-game.is-collapsed:hover { opacity: .9; }
+.pay-game.is-collapsed .game-head { border-bottom: 0; padding-bottom: 0; }
+.collapsed-note { font: 600 13px/1 var(--font-sans); color: var(--ink-muted); }
+.pay-rows { display: grid; gap: var(--space-2); }
+.pay-rows[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .game-toggle .icon { transition: none; } }

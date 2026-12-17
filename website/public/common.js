@@ -20,6 +20,7 @@ const ICONS = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   mail: 'M3 6h18v12H3zM3 7l9 7 9-7',
   copy: 'M9 9h11v11H9zM5 15V5h10',
+  chev: 'M6 9l6 6 6-6',
   trash: 'M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
   file: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
 };

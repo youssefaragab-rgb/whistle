@@ -37,7 +37,7 @@ const levelRow = (l, i) => `<tr data-level="${i}">
 // A "game" here is an age, a level and a gender. Each game has pay rows: one for each number of referees on the game.
 const levelOf = (key) => state.levels.find((l) => l.key === key);
 const gameLabel = (g) => `${g.age ? `U${g.age}` : 'Age?'} ${levelOf(g.levelKey)?.name || ''}${g.gender ? ` · ${GENDER_TAG[g.gender]}` : ''}`.trim();
-const blankGame = () => ({ age: '', levelKey: state.levels[0]?.key, gender: '', pay: [{ refs: 1, amounts: [''] }] });
+const blankGame = () => ({ open: true, age: '', levelKey: state.levels[0]?.key, gender: '', pay: [{ refs: 1, amounts: [''] }] });
 // The next number of referees this game has no pay row for (or null when every number is used).
 const freshRefs = (g) => Array.from({ length: Number(state.max) }, (_, k) => k + 1).find((n) => !g.pay.some((p) => Number(p.refs) === n)) ?? null;
 
@@ -54,15 +54,17 @@ const payRow = (g, p, gi, pi) => {
     ${tools('pay', `${gi}:${pi}`, `pay row ${pi + 1} of ${gameLabel(g)}`, g.pay.length === 1, !freshRefs(g))}
   </div>`;
 };
-const payGame = (g, gi) => `<section class="pay-game${g.gender ? ' is-gender' : ''}" data-game="${gi}" aria-label="Game ${gi + 1}: ${esc(gameLabel(g))}">
+const payGame = (g, gi) => `<section class="pay-game${g.gender ? ' is-gender' : ''}${g.open ? '' : ' is-collapsed'}" data-game="${gi}" aria-label="Game ${gi + 1}: ${esc(gameLabel(g))}">
   <div class="game-head">
+    <button type="button" class="btn btn-ghost btn-icon game-toggle" data-game-toggle="${gi}" aria-expanded="${g.open}" aria-controls="pay-rows-${gi}" title="${g.open ? 'Collapse' : 'Expand'} this game" aria-label="${g.open ? 'Collapse' : 'Expand'} game ${gi + 1}, ${esc(gameLabel(g))}">${icon('chev')}</button>
     <label class="inline-field age-field"><span>Age U</span><input data-g="age" type="number" inputmode="numeric" min="4" max="23" placeholder="13" aria-label="Age, game ${gi + 1}" value="${esc(g.age)}"></label>
     <label class="inline-field level-field"><span>Level</span><select data-g="levelKey" aria-label="Level, game ${gi + 1}">${state.levels.map((l) => `<option value="${l.key}"${l.key === g.levelKey ? ' selected' : ''}>${esc(l.name)} (${l.rating})</option>`).join('')}</select></label>
     <label class="inline-field gender-field"><span>Gender</span><select data-g="gender" aria-label="Gender, game ${gi + 1}">${GENDER_LIST.map(([v, t]) => `<option value="${v}"${g.gender === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
     <button type="button" class="btn btn-secondary btn-small" data-pay-add="${gi}"${freshRefs(g) ? '' : ' disabled'}>${icon('plus')}New pay scale</button>
+    ${g.open ? '' : `<span class="collapsed-note">${g.pay.length} ${g.pay.length === 1 ? 'pay scale' : 'pay scales'}</span>`}
     ${tools('game', gi, `game ${gi + 1}, ${gameLabel(g)}`, state.games.length === 1)}
   </div>
-  ${g.pay.map((p, pi) => payRow(g, p, gi, pi)).join('')}
+  <div class="pay-rows" id="pay-rows-${gi}"${g.open ? '' : ' hidden'}>${g.pay.map((p, pi) => payRow(g, p, gi, pi)).join('')}</div>
 </section>`;
 
 const PANES = [
@@ -79,7 +81,7 @@ const PANES = [
     <tbody>${state.levels.map(levelRow).join('')}</tbody></table></div>
     <div><button type="button" class="btn btn-secondary" id="add-level">${icon('plus')}Add new level</button></div>`,
   () => `<h2>Pay</h2>
-    <p class="muted">Each block is one game: an <strong>age</strong>, then a <strong>level</strong>, then a <strong>gender</strong> (leave it on All unless boys and girls games pay differently). Under it, add a pay scale for each number of referees on that game: 1 referee gets one box, 3 referees get three, named after your positions. <strong>New pay scale</strong> adds a row to the same game. <strong>New game</strong> starts another age, level and gender.</p>
+    <p class="muted">Each block is one game: an <strong>age</strong>, then a <strong>level</strong>, then a <strong>gender</strong> (leave it on All unless boys and girls games pay differently). Under it, add a pay scale for each number of referees on that game: 1 referee gets one box, 3 referees get three, named after your positions. <strong>New pay scale</strong> adds a row to the same game. <strong>New game</strong> starts another age, level and gender. The arrow at the left of a game folds it up; folded games are greyed out.</p>
     ${state.games.map(payGame).join('')}
     <div><button type="button" class="btn btn-secondary" id="add-game">${icon('plus')}New game</button></div>`,
 ];
@@ -103,6 +105,7 @@ function collect() {
   if (state.step === 2) state.levels = all('[data-level]').map((row, i) => ({ ...state.levels[i], name: $('[data-f=name]', row).value.trim(), rating: $('[data-f=rating]', row).value }));
   if (state.step === 3) {
     state.games = all('[data-game]').map((box, gi) => ({
+      open: state.games[gi]?.open !== false,
       age: $('[data-g=age]', box).value.trim(), levelKey: $('[data-g=levelKey]', box).value, gender: $('[data-g=gender]', box).value,
       pay: all(`[data-pay^="${gi}:"]`).map((row) => ({ refs: Number($('[data-p=refs]', row).value), amounts: all('[data-amt]', row).map((i) => i.value.trim()) })),
     }));
@@ -135,13 +138,13 @@ function check() {
     const seen = new Set();
     for (const [gi, g] of state.games.entries()) {
       const age = Number(g.age);
-      if (!g.age || !Number.isInteger(age) || age < 4 || age > 23) return `Game ${gi + 1} needs an age between 4 and 23 (for U13, type 13).`;
+      if (!g.age || !Number.isInteger(age) || age < 4 || age > 23) return (g.open = true, `Game ${gi + 1} needs an age between 4 and 23 (for U13, type 13).`);
       const key = `${g.age}|${g.levelKey}|${g.gender}`;
-      if (seen.has(key)) return `${gameLabel(g)} is listed twice. Change the age, level or gender of one of them.`;
+      if (seen.has(key)) return (g.open = true, `${gameLabel(g)} is listed twice. Change the age, level or gender of one of them.`);
       seen.add(key);
       for (const p of g.pay) {
         for (const [k, a] of p.amounts.entries()) {
-          if (toCents(a) === null) return `${gameLabel(g)}, ${plural(p.refs)}: enter the pay for ${position(p.refs, k)} as dollars, like 60 or 60.50.`;
+          if (toCents(a) === null) return (g.open = true, `${gameLabel(g)}, ${plural(p.refs)}: enter the pay for ${position(p.refs, k)} as dollars, like 60 or 60.50.`);
         }
       }
     }
@@ -184,7 +187,7 @@ async function load(editId) {
   state.max = org.maxReferees <= 10 ? String(org.maxReferees) : '';
   state.crews = org.crews.map((row) => [...row]);
   state.levels = org.levels.map((l) => ({ id: l.id, key: `id${l.id}`, name: l.name, rating: String(l.rating) }));
-  state.games = org.games.map((g) => ({ age: g.age ? String(g.age) : '', levelKey: `id${g.levelId}`, gender: g.gender, pay: g.pay.map((p) => ({ refs: p.referees, amounts: p.amounts.map(dollars) })) }));
+  state.games = org.games.map((g) => ({ open: true, age: g.age ? String(g.age) : '', levelKey: `id${g.levelId}`, gender: g.gender, pay: g.pay.map((p) => ({ refs: p.referees, amounts: p.amounts.map(dollars) })) }));
   document.title = 'Whistle · Edit organization';
   $('h1').textContent = 'Edit organization';
 }
@@ -232,10 +235,12 @@ async function main() {
     const remove = event.target.closest('[data-remove]');
     if (remove) { collect(); const at = Number(remove.dataset.remove); state.levels.splice(at, 1); return draw(`[data-level="${Math.min(at, state.levels.length - 1)}"] [data-remove]`); }
     if (event.target.closest('#add-game')) { collect(); state.games.push(blankGame()); draw(); return all('[data-g=age]').pop().focus(); }
+    const toggle = event.target.closest('[data-game-toggle]');
+    if (toggle) { collect(); const at = Number(toggle.dataset.gameToggle); state.games[at].open = !state.games[at].open; return draw(`[data-game-toggle="${at}"]`); }
     const dupGame = event.target.closest('[data-game-dup]');
     if (dupGame) {
       collect(); const at = Number(dupGame.dataset.gameDup); const src = state.games[at];
-      state.games.splice(at + 1, 0, { ...src, pay: src.pay.map((p) => ({ ...p, amounts: [...p.amounts] })) });
+      state.games.splice(at + 1, 0, { ...src, open: true, pay: src.pay.map((p) => ({ ...p, amounts: [...p.amounts] })) });
       draw(); return all('[data-g=age]')[at + 1].focus();
     }
     const dupPay = event.target.closest('[data-pay-dup]');
