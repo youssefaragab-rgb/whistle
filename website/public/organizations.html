@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whistle · Organizations</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Public+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+</head>
+<body data-page="Organizations">
+<a class="skip" href="#main">Skip to main content</a>
+<div class="shell">
+  <header class="sidebar"></header>
+  <main id="main" tabindex="-1">
+    <div class="page">
+      <header class="page-head">
+        <div><h1>Organizations</h1><p class="muted">Each organization is a club or competition you assign for.</p></div>
+        <div class="head-actions"><a class="btn btn-cta" href="/organizations/new">New organization</a></div>
+      </header>
+      <div class="stack" id="list" aria-live="polite"></div>
+    </div>
+  </main>
+</div>
+<div class="toast-region" aria-live="polite"></div>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
+<script src="/ui.js"></script>
+<script src="/filters.js"></script>
+<script src="/organizations.js"></script>
+</body>
+</html>

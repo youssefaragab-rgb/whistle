@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whistle · Import schedule</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Public+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+</head>
+<body data-page="Games">
+<a class="skip" href="#main">Skip to main content</a>
+<div class="shell">
+  <header class="sidebar"></header>
+  <main id="main" tabindex="-1">
+    <div class="page">
+      <header><h1>Import schedule</h1><p class="muted">Add many games at once from a spreadsheet. You see every row before anything is added.</p></header>
+      <section class="card stack" aria-labelledby="how">
+        <h2 id="how">1. Choose your file</h2>
+        <p class="muted">In Excel or Google Sheets, choose File, then Save or Download as CSV. The first row must name the columns: <strong>Date, Time, Home team, Away team, Venue</strong>. Field, Age group, Miles and Preset are optional. A Preset must be named exactly like one you made on the Settings page, and can be left blank (the sample file uses <strong>Base</strong> and <strong>High Level</strong>, so make those first or clear that column). Times need AM or PM (or 24-hour like 16:30).</p>
+        <div class="row">
+          <label class="btn btn-secondary" for="file">Choose CSV file</label>
+          <input class="sr-only" id="file" type="file" accept=".csv,text/csv,text/plain">
+          <span id="file-name" class="muted" aria-live="polite">No file chosen</span>
+          <a class="btn btn-ghost" href="/sample-schedule.csv" download>Download a sample file</a>
+        </div>
+        <p class="error" id="form-error" role="alert"></p>
+      </section>
+      <section class="stack" id="review" aria-live="polite"></section>
+    </div>
+  </main>
+</div>
+<dialog class="sheet" id="sheet"></dialog>
+<div class="toast-region" aria-live="polite"></div>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
+<script src="/ui.js"></script>
+<script src="/filters.js"></script>
+<script src="/import.js"></script>
+</body>
+</html>

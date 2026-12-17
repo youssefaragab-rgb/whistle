@@ -40,6 +40,21 @@
   --avail-all: rgba(45,212,191,0.38);
   --avail-partial: rgba(255,176,59,0.42);
   --avail-out: rgba(251,100,118,0.38);
+  /* Assign calendar: one color per state of a position. */
+  --slot-done-bg: #d9eadb;        /* assigned and accepted: dull green */
+  --slot-done-line: #7ea887;
+  --slot-done-ink: #214a2c;
+  --slot-mine-bg: #1e3a8a;        /* waiting to be published, the referee being assigned now: dark blue */
+  --slot-mine-ink: #ffffff;
+  --slot-queued-bg: #dbe7ff;      /* waiting to be published, other referees: light blue */
+  --slot-queued-line: #8fb0ee;
+  --slot-queued-ink: #173a9e;
+  --slot-sent-bg: #fdefb0;        /* published, not answered yet: yellow */
+  --slot-sent-line: #d9aa12;
+  --slot-sent-ink: #5a4300;
+  --slot-declined-bg: #f9d3d9;    /* turned back or declined: red */
+  --slot-declined-line: #c8102e;
+  --slot-declined-ink: #7a0b1c;
   --avail-all-line: #0d9488;
   --avail-partial-line: #d98a1c;
   --avail-out-line: #e11d48;

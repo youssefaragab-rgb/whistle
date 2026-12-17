@@ -1,52 +1,42 @@
-// Serves the Whistle site at http://localhost:3005
-const http = require('http');
-const fs = require('fs');
+// Starts the Whistle site and its database.
 const path = require('path');
+const config = require('./src/config');
+const { open } = require('./src/db');
+const { createMailer } = require('./src/mail');
+const { createApp } = require('./src/app');
+const { createGeocoder } = require('./src/geocode');
 
-const PORT = 3005;
-const routes = {
-  '/': 'index.html',
-  '/home': 'home.html',
-  '/availability': 'availability.html',
-  '/pay': 'pay.html',
-  '/app.css': 'app.css',
-  '/store.js': 'store.js',
-  '/ui.js': 'ui.js',
-  '/games.js': 'games.js',
-  '/home.js': 'home.js',
-  '/availability.js': 'availability.js',
-  '/pay.js': 'pay.js',
-  '/brand.css': 'brand.css',
-  '/logo.svg': 'logo.svg',
-  '/logos': 'logos.html',
-  '/logo-options/0-previous.svg': 'logo-options/0-previous.svg',
-  '/logo-options/4-cards-app-icon.svg': 'logo-options/4-cards-app-icon.svg',
-  '/logo-options/1-monogram.svg': 'logo-options/1-monogram.svg',
-  '/logo-options/2-sound.svg': 'logo-options/2-sound.svg',
-  '/logo-options/3-crest.svg': 'logo-options/3-crest.svg',
-  '/logo-options/4-cards.svg': 'logo-options/4-cards.svg',
-  '/logo-options/5-wordmark.svg': 'logo-options/5-wordmark.svg',
-};
+const db = open(path.join(config.dataDir, 'whistle.db'));
+require('./src/files').ensureDefaultFiles(db); // leagues that existed before the Files page get the starter files
+function chooseMailer() {
+  try {
+    return createMailer({ driver: config.mailDriver, dataDir: config.dataDir, apiKey: config.resendApiKey, from: config.mailFrom, replyTo: config.mailReplyTo });
+  } catch (error) {
+    // A mistake in the email settings must not take the whole site down. Fall back to the outbox and say so loudly.
+    console.error(`[mail] ${error.message} Falling back to the outbox: NO EMAIL WILL BE DELIVERED.`);
+    return createMailer({ driver: 'outbox', dataDir: config.dataDir });
+  }
+}
+const mail = chooseMailer();
+console.log(`[mail] driver: ${mail.driver}${mail.delivers ? ' (delivering real email)' : ' (messages are saved to a file, not delivered)'}`);
+const geocoder = createGeocoder(config.geocoder, { googleKey: config.googleMapsKey });
+console.log(`[geocode] driver: ${geocoder.driver}, park search: ${geocoder.placeSearch}`);
+const app = createApp({ db, config, mail, geocoder });
 
-http
-  .createServer((request, response) => {
-    const file = routes[request.url.split('?')[0]];
-    if (!file) {
-      response.writeHead(404, { 'Content-Type': 'text/plain' });
-      response.end('Page not found');
-      return;
-    }
-    fs.readFile(path.join(__dirname, 'public', file), (error, data) => {
-      if (error) {
-        response.writeHead(500, { 'Content-Type': 'text/plain' });
-        response.end('Could not read the page');
-        return;
-      }
-      const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.html': 'text/html' };
-      const type = types[path.extname(file)];
-      response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
-      response.end(data);
-    });
-  })
-  // 127.0.0.1 keeps the site private to this computer.
-  .listen(PORT, '127.0.0.1', () => console.log(`Whistle is running at http://localhost:${PORT}`));
+const server = app.listen(config.port, config.host);
+server.on('listening', () => console.log(`Whistle is running at ${config.baseUrl} (database: ${path.join(config.dataDir, 'whistle.db')})`));
+server.on('error', (error) => {
+  console.error(`Could not start: ${error.message}`);
+  process.exit(1);
+});
+
+// Tidy out expired sign-ins and old invitations every hour.
+setInterval(() => app.api.sweep(), 60 * 60 * 1000).unref();
+// Also every hour: try again for any address that could not be found on the map.
+setInterval(() => app.api.findMissingParks().catch((error) => console.error(`[geocode] automatic park search failed: ${error.message}`)), 60 * 60 * 1000).unref();
+setInterval(() => app.api.retryLocations().catch((error) => console.error(`[geocode] retry failed: ${error.message}`)), 60 * 60 * 1000).unref();
+
+// Finish current work before stopping, so the database is closed cleanly.
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => server.close(() => { db.close(); process.exit(0); }));
+}

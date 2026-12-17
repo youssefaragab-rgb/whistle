@@ -11,31 +11,52 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 </head>
-<body data-role="assignor" data-page="Games">
+<body data-page="Games">
 <a class="skip" href="#main">Skip to main content</a>
 <div class="shell">
   <header class="sidebar"></header>
   <main id="main" tabindex="-1">
     <div class="page">
+      <div class="when-row"><div class="seg" id="when" role="group" aria-label="Show games that are">
+        <button type="button" class="seg-btn" data-when="future" data-key="when-future" aria-pressed="true">Future</button><button type="button" class="seg-btn" data-when="past" data-key="when-past" aria-pressed="false">Past</button></div></div>
       <header class="page-head">
-        <div><h1>Games</h1><p class="muted">Fill every referee slot.</p></div>
+        <div><h1>Games</h1><p class="games-count" id="games-count" role="status"></p></div>
+        <div class="head-actions">
+          <a class="btn btn-secondary" href="/import">Import schedule</a>
+          <button type="button" class="btn btn-cta" id="new-game" aria-haspopup="dialog">New game</button>
+          <button type="button" class="btn btn-secondary" id="download" title="Download the games shown as a spreadsheet (CSV)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Download</button>
+        </div>
+      </header>
+      <div class="toolbar">
+        <button type="button" class="selbtn" id="select-all" aria-pressed="false" aria-label="Select all games shown" title="Select all games shown"><span class="selbox" data-box="none"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span></button>
         <div class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-5-5"/></svg>
           <label class="sr-only" for="search">Search teams, venues or referees</label>
           <input class="input" id="search" type="search" placeholder="Search teams, venues, referees" autocomplete="off"></div>
-        <button type="button" class="btn btn-secondary" disabled>Import schedule <span class="soon">Soon</span></button>
-        <button type="button" class="btn btn-cta" id="new-game" aria-haspopup="dialog">New game</button>
-      </header>
-      <div class="stats" id="stats"></div>
-      <div class="filters" id="filters" role="group" aria-label="Filter games by slot status"></div>
+        <div class="date-wrap">
+          <button type="button" class="filter" id="date-button" aria-expanded="false" aria-controls="date-pop" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg><span id="date-label">Any date</span></button>
+          <div class="date-pop" id="date-pop" role="dialog" aria-label="Choose a day or a range of days" hidden></div>
+        </div>
+        <div class="seg" id="state" role="group" aria-label="Assignment status">
+          <button type="button" class="seg-btn" data-state="assigned" data-key="state-assigned" aria-pressed="false">Assigned</button><button type="button" class="seg-btn" data-state="missing" data-key="state-missing" aria-pressed="false">Missing assignments</button><button type="button" class="seg-btn" data-state="cancelled" data-key="state-cancelled" aria-pressed="false">Cancelled</button></div>
+        <div class="filters" id="filters" role="group" aria-label="Filters"></div>
+        <div class="seg view-seg" id="views" role="group" aria-label="View">
+          <button type="button" class="seg-btn" data-mode="list" data-key="view-list" aria-pressed="true">List</button><button type="button" class="seg-btn" data-mode="grid" data-key="view-grid" aria-pressed="false">Calendar</button><button type="button" class="seg-btn" data-mode="sheet" data-key="view-sheet" aria-pressed="false">Spreadsheet</button></div>
+        <section class="filter-popover" id="filter-panel" hidden aria-label="Filters"></section>
+      </div>
+      <div class="view-bar"><div class="grid-nav" id="grid-nav" hidden></div></div>
+      <div class="active-filters" id="active-filters"></div>
       <p class="sr-only" id="result-count" role="status"></p>
       <div class="stack" id="games"></div>
     </div>
+    <div class="select-bar" id="select-bar" role="region" aria-label="Selected games" hidden></div>
   </main>
 </div>
 <dialog class="sheet" id="sheet"></dialog>
 <div class="toast-region" aria-live="polite"></div>
-<script src="/store.js"></script>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
 <script src="/ui.js"></script>
+<script src="/filters.js"></script>
 <script src="/games.js"></script>
 </body>
 </html>

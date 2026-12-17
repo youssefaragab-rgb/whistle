@@ -17,3 +17,6 @@ website-before-redesign/
 Leson_02.swift
 Refplatform1.py
 Running.py
+
+# The database, backups and sent emails: personal data, never committed
+data/

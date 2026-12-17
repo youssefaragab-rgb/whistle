@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whistle · Settings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Public+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+</head>
+<body data-page="Settings">
+<a class="skip" href="#main">Skip to main content</a>
+<div class="shell">
+  <header class="sidebar"></header>
+  <main id="main" tabindex="-1">
+    <div class="page">
+      <header><h1>Settings</h1><p class="muted">Set your default game length and pay, and make presets for games that run longer or pay differently.</p></header>
+      <form class="card settings-form" id="settings-form" novalidate>
+        <fieldset>
+          <legend>Default game length</legend>
+          <label class="field" for="length">Minutes per game
+            <input class="input" id="length" name="length" type="number" min="30" max="240" step="5" inputmode="numeric" aria-describedby="length-help"></label>
+          <p class="caption" id="length-help">Games with no preset use this length to find clashes: a referee cannot take two games that overlap, and must be available for the whole game.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Arrive early</legend>
+          <label class="field" for="early">Minutes before kickoff
+            <input class="input" id="early" name="early" type="number" min="0" max="120" step="5" inputmode="numeric" aria-describedby="early-help"></label>
+          <p class="caption" id="early-help">How early referees are expected at the park. A referee who is free only from a set time, and could not drive there by then, is shown as unavailable for that game. Whistle estimates the drive from the straight-line distance between their home and the park. A single game can set its own number when you add or edit it.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Default pay per game</legend>
+          <div class="settings-grid">
+            <label class="field" for="fee-CR">Center referee ($)<input class="input" id="fee-CR" name="CR" type="number" min="0" max="1000" step="1" inputmode="numeric"></label>
+            <label class="field" for="fee-AR1">Assistant 1 ($)<input class="input" id="fee-AR1" name="AR1" type="number" min="0" max="1000" step="1" inputmode="numeric"></label>
+            <label class="field" for="fee-AR2">Assistant 2 ($)<input class="input" id="fee-AR2" name="AR2" type="number" min="0" max="1000" step="1" inputmode="numeric"></label>
+          </div>
+          <p class="caption">A referee's pay is locked in when you offer them the game. Changing it here only affects games you offer from now on.</p>
+        </fieldset>
+        <p class="error" id="form-error" role="alert"></p>
+        <div class="row"><button type="submit" class="btn btn-cta">Save settings</button></div>
+      </form>
+      <section class="stack" aria-labelledby="presets-title">
+        <div class="row between">
+          <div><h2 id="presets-title">Game presets</h2><p class="muted">A preset is a length and pay you give to games, such as U15 High Level or U15 Base. Choose one when you add or edit a game. Games with no preset use the defaults above.</p></div>
+          <button type="button" class="btn btn-cta" id="new-preset">New preset</button>
+        </div>
+        <div class="list-tools"><label class="field" for="preset-search">Search presets<input class="input" id="preset-search" type="search" placeholder="Preset name" autocomplete="off"></label></div>
+        <div id="presets"></div>
+      </section>
+      <section class="stack" aria-labelledby="parks-title">
+        <div class="row between">
+          <div><h2 id="parks-title">Parks</h2><p class="muted">Add each park's street address. Whistle finds it on the map once and measures how far every referee lives from it. Parks appear here as soon as a game uses them.</p></div>
+          <button type="button" class="btn btn-secondary" id="retry-parks">Look up missing addresses</button>
+        </div>
+        <form class="card stack" id="area-form" novalidate><label class="field" for="area">League home area<input class="input" id="area" name="area" type="text" maxlength="80" placeholder="Elk Grove, CA" autocomplete="off" aria-describedby="area-help"></label>
+          <p class="caption" id="area-help">Whistle uses this to find each new park's address by itself: it searches the park's name plus this area, saves the best match, and marks it "Auto-found" so you can check it. Leave it empty to add every park address yourself.</p>
+          <div class="row"><button type="submit" class="btn btn-secondary">Save area</button></div></form>
+        <div class="list-tools"><label class="field" for="park-search">Search parks<input class="input" id="park-search" type="search" placeholder="Park name" autocomplete="off"></label></div>
+        <div id="parks"></div>
+      </section>
+      <div class="card note" role="note">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l8 3v5c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V7z"/></svg>
+        <p><strong>Changing who the assignor is</strong> is not done from this page, to keep your league safe. Email us and we will confirm with your club before moving it to another account.</p>
+      </div>
+    </div>
+  </main>
+</div>
+<dialog class="sheet" id="sheet"></dialog>
+<div class="toast-region" aria-live="polite"></div>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
+<script src="/ui.js"></script>
+<script src="/filters.js"></script>
+<script src="/settings.js"></script>
+</body>
+</html>

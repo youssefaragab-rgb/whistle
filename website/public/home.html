@@ -11,15 +11,18 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 </head>
-<body data-role="referee" data-page="Home">
+<body data-page="Home">
 <a class="skip" href="#main">Skip to main content</a>
 <div class="shell">
   <header class="sidebar"></header>
   <main id="main" tabindex="-1">
     <div class="page">
       <header><h1>Home</h1><p class="muted" id="greeting"></p></header>
+      <div id="mine-bar"></div>
+      <section class="card stack" id="my-address" aria-labelledby="address-title" hidden><h2 id="address-title">Add your home address</h2>
+          <p class="muted">Assignors use it to offer you games close to home.</p><div class="row"><a class="btn btn-primary" href="/profile">Go to my profile</a></div></section>
       <div class="home-grid">
-        <div class="stack"><h2>Next game</h2><div id="next"></div><div class="stack" id="later"></div></div>
+        <div class="stack"><h2>Next game</h2><div id="next"></div><div class="stack" id="later"></div><div class="stack" id="cancelled"></div></div>
         <section class="stack" aria-labelledby="offers-title"><div class="section-title"><h2 id="offers-title">Offers</h2><span class="badge" id="offer-count"></span></div><div class="stack" id="offers"></div></section>
       </div>
     </div>
@@ -27,8 +30,10 @@
 </div>
 <dialog class="sheet" id="sheet"></dialog>
 <div class="toast-region" aria-live="polite"></div>
-<script src="/store.js"></script>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
 <script src="/ui.js"></script>
+<script src="/filters.js"></script>
 <script src="/home.js"></script>
 </body>
 </html>

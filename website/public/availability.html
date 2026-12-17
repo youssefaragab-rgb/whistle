@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 </head>
-<body data-role="referee" data-page="Availability">
+<body data-page="Availability">
 <a class="skip" href="#main">Skip to main content</a>
 <div class="shell">
   <header class="sidebar"></header>
@@ -25,14 +25,16 @@
           <button type="button" class="btn btn-secondary btn-icon" id="next-month" aria-label="Next month"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
         </div>
       </header>
+      <div class="card stack" id="scope-bar" hidden></div>
       <div class="card calendar" id="calendar"></div>
-      <div class="legend"><span><i class="swatch day-all" style="--tint:var(--avail-all)"></i>Available all day</span><span><i class="swatch" style="--tint:var(--avail-partial)"></i>Partially available</span><span><i class="swatch" style="--tint:var(--avail-out)"></i>Not available</span></div>
+      <div class="legend"><span><i class="swatch swatch-all"></i>Available all day</span><span><i class="swatch swatch-partial"></i>Partially available</span><span><i class="swatch swatch-out"></i>Not available</span></div>
     </div>
   </main>
 </div>
 <dialog class="sheet" id="sheet"></dialog>
 <div class="toast-region" aria-live="polite"></div>
-<script src="/store.js"></script>
+<script src="/client.js"></script>
+<script src="/common.js"></script>
 <script src="/ui.js"></script>
 <script src="/availability.js"></script>
 </body>

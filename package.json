@@ -1,0 +1,13 @@
+{
+  "name": "whistle",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Referee assignment platform",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node website/server.js",
+    "test": "node --test --test-timeout=20000 \"website/tests/*.test.js\"",
+    "backup": "node website/cli.js backup",
+    "demo": "WHISTLE_DATA=/tmp/whistle-demo PORT=3015 node website/cli.js demo; WHISTLE_DATA=/tmp/whistle-demo PORT=3015 node website/server.js"
+  }
+}
