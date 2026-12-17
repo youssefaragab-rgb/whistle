@@ -41,26 +41,28 @@ const blankGame = () => ({ age: '', levelKey: state.levels[0]?.key, gender: '', 
 // The next number of referees this game has no pay row for (or null when every number is used).
 const freshRefs = (g) => Array.from({ length: Number(state.max) }, (_, k) => k + 1).find((n) => !g.pay.some((p) => Number(p.refs) === n)) ?? null;
 
+// Everything is kept to one line: a small label inside each box, so a pay row or a game heading is only one row tall.
+const tools = (kind, at, what, disabledDelete, disabledCopy = false) => `<span class="row-tools">
+  <button type="button" class="btn btn-ghost btn-icon" data-${kind}-dup="${at}" title="Duplicate this ${what}" aria-label="Duplicate ${esc(what)}"${disabledCopy ? ' disabled' : ''}>${icon('copy')}</button>
+  <button type="button" class="btn btn-ghost btn-icon" data-${kind}-remove="${at}" title="Delete this ${what}" aria-label="Delete ${esc(what)}"${disabledDelete ? ' disabled' : ''}>${icon('trash')}</button></span>`;
 const payRow = (g, p, gi, pi) => {
   const refs = Number(p.refs);
   const taken = (n) => g.pay.some((q, k) => k !== pi && Number(q.refs) === n);
   return `<div class="pay-row" data-pay="${gi}:${pi}">
-    <div class="pay-head">
-      <label class="field">Referees on the game<select class="input" data-p="refs" aria-label="Referees on the game, ${esc(gameLabel(g))} pay row ${pi + 1}">${Array.from({ length: Number(state.max) }, (_, k) => k + 1).map((n) => `<option value="${n}"${n === refs ? ' selected' : ''}${taken(n) ? ' disabled' : ''}>${n}</option>`).join('')}</select></label>
-      <button type="button" class="btn btn-ghost btn-icon" data-pay-remove="${gi}:${pi}" title="Delete this pay row" aria-label="Delete pay row ${pi + 1} of ${esc(gameLabel(g))}"${g.pay.length === 1 ? ' disabled' : ''}>${icon('trash')}</button>
-    </div>
-    <div class="pay-amounts">${Array.from({ length: refs }, (_, k) => `<label class="field">${esc(position(refs, k))} ($)<input class="input" data-amt="${k}" inputmode="decimal" placeholder="60.00" autocomplete="off" value="${esc(p.amounts[k] ?? '')}"></label>`).join('')}</div>
+    <label class="inline-field refs-field"><span>Referees</span><select data-p="refs" aria-label="Referees on the game, ${esc(gameLabel(g))} pay row ${pi + 1}">${Array.from({ length: Number(state.max) }, (_, k) => k + 1).map((n) => `<option value="${n}"${n === refs ? ' selected' : ''}${taken(n) ? ' disabled' : ''}>${n}</option>`).join('')}</select></label>
+    ${Array.from({ length: refs }, (_, k) => `<label class="inline-field amt-field"><span>${esc(position(refs, k))} $</span><input data-amt="${k}" inputmode="decimal" placeholder="60.00" autocomplete="off" value="${esc(p.amounts[k] ?? '')}"></label>`).join('')}
+    ${tools('pay', `${gi}:${pi}`, `pay row ${pi + 1} of ${gameLabel(g)}`, g.pay.length === 1, !freshRefs(g))}
   </div>`;
 };
 const payGame = (g, gi) => `<section class="pay-game${g.gender ? ' is-gender' : ''}" data-game="${gi}" aria-label="Game ${gi + 1}: ${esc(gameLabel(g))}">
-  <div class="pay-head game-head">
-    <label class="field">Age<input class="input" data-g="age" type="number" inputmode="numeric" min="4" max="23" placeholder="13" aria-label="Age, game ${gi + 1}" value="${esc(g.age)}"></label>
-    <label class="field">Level<select class="input" data-g="levelKey" aria-label="Level, game ${gi + 1}">${state.levels.map((l) => `<option value="${l.key}"${l.key === g.levelKey ? ' selected' : ''}>${esc(l.name)} (${l.rating})</option>`).join('')}</select></label>
-    <label class="field">Gender<select class="input" data-g="gender" aria-label="Gender, game ${gi + 1}">${GENDER_LIST.map(([v, t]) => `<option value="${v}"${g.gender === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-    <button type="button" class="btn btn-ghost btn-icon" data-game-remove="${gi}" title="Delete this game" aria-label="Delete game ${gi + 1}, ${esc(gameLabel(g))}"${state.games.length === 1 ? ' disabled' : ''}>${icon('trash')}</button>
+  <div class="game-head">
+    <label class="inline-field age-field"><span>Age U</span><input data-g="age" type="number" inputmode="numeric" min="4" max="23" placeholder="13" aria-label="Age, game ${gi + 1}" value="${esc(g.age)}"></label>
+    <label class="inline-field level-field"><span>Level</span><select data-g="levelKey" aria-label="Level, game ${gi + 1}">${state.levels.map((l) => `<option value="${l.key}"${l.key === g.levelKey ? ' selected' : ''}>${esc(l.name)} (${l.rating})</option>`).join('')}</select></label>
+    <label class="inline-field gender-field"><span>Gender</span><select data-g="gender" aria-label="Gender, game ${gi + 1}">${GENDER_LIST.map(([v, t]) => `<option value="${v}"${g.gender === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+    <button type="button" class="btn btn-secondary btn-small" data-pay-add="${gi}"${freshRefs(g) ? '' : ' disabled'}>${icon('plus')}New pay scale</button>
+    ${tools('game', gi, `game ${gi + 1}, ${gameLabel(g)}`, state.games.length === 1)}
   </div>
   ${g.pay.map((p, pi) => payRow(g, p, gi, pi)).join('')}
-  <div><button type="button" class="btn btn-secondary" data-pay-add="${gi}"${freshRefs(g) ? '' : ' disabled'}>${icon('plus')}New pay scale</button></div>
 </section>`;
 
 const PANES = [
@@ -230,6 +232,18 @@ async function main() {
     const remove = event.target.closest('[data-remove]');
     if (remove) { collect(); const at = Number(remove.dataset.remove); state.levels.splice(at, 1); return draw(`[data-level="${Math.min(at, state.levels.length - 1)}"] [data-remove]`); }
     if (event.target.closest('#add-game')) { collect(); state.games.push(blankGame()); draw(); return all('[data-g=age]').pop().focus(); }
+    const dupGame = event.target.closest('[data-game-dup]');
+    if (dupGame) {
+      collect(); const at = Number(dupGame.dataset.gameDup); const src = state.games[at];
+      state.games.splice(at + 1, 0, { ...src, pay: src.pay.map((p) => ({ ...p, amounts: [...p.amounts] })) });
+      draw(); return all('[data-g=age]')[at + 1].focus();
+    }
+    const dupPay = event.target.closest('[data-pay-dup]');
+    if (dupPay) {
+      collect(); const [gi, pi] = dupPay.dataset.payDup.split(':').map(Number); const g = state.games[gi]; const refs = freshRefs(g);
+      if (refs) g.pay.splice(pi + 1, 0, { refs, amounts: Array.from({ length: refs }, (_, k) => g.pay[pi].amounts[k] ?? '') });
+      draw(); return all(`[data-pay^="${gi}:"]`)[pi + 1].querySelector('[data-amt]').focus();
+    }
     const dropGame = event.target.closest('[data-game-remove]');
     if (dropGame) { collect(); state.games.splice(Number(dropGame.dataset.gameRemove), 1); return draw('#add-game'); }
     const add = event.target.closest('[data-pay-add]');
