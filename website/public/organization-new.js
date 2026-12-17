@@ -6,7 +6,6 @@ const HINTS = ['Referee', 'Assistant 1', 'Assistant 2', 'Fourth official', 'Fift
 const RATINGS_LIST = [150, 200, 250, 300, 350, 400];
 const GENDER_LIST = [['', 'All'], ['male', 'Male'], ['female', 'Female'], ['coed', 'Coed']];
 const GENDER_TAG = { '': 'All', male: 'Male', female: 'Female', coed: 'Coed' };
-const AGES = Array.from({ length: 20 }, (_, i) => i + 4);
 let keyCount = 0;
 const newKey = () => `n${++keyCount}`;
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -55,7 +54,7 @@ const payRow = (g, p, gi, pi) => {
 };
 const payGame = (g, gi) => `<section class="pay-game${g.gender ? ' is-gender' : ''}" data-game="${gi}" aria-label="Game ${gi + 1}: ${esc(gameLabel(g))}">
   <div class="pay-head game-head">
-    <label class="field">Age<select class="input" data-g="age" aria-label="Age, game ${gi + 1}"><option value="">Choose</option>${AGES.map((a) => `<option value="${a}"${String(g.age) === String(a) ? ' selected' : ''}>U${a}</option>`).join('')}</select></label>
+    <label class="field">Age<input class="input" data-g="age" type="number" inputmode="numeric" min="4" max="23" placeholder="13" aria-label="Age, game ${gi + 1}" value="${esc(g.age)}"></label>
     <label class="field">Level<select class="input" data-g="levelKey" aria-label="Level, game ${gi + 1}">${state.levels.map((l) => `<option value="${l.key}"${l.key === g.levelKey ? ' selected' : ''}>${esc(l.name)} (${l.rating})</option>`).join('')}</select></label>
     <label class="field">Gender<select class="input" data-g="gender" aria-label="Gender, game ${gi + 1}">${GENDER_LIST.map(([v, t]) => `<option value="${v}"${g.gender === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
     <button type="button" class="btn btn-ghost btn-icon" data-game-remove="${gi}" title="Delete this game" aria-label="Delete game ${gi + 1}, ${esc(gameLabel(g))}"${state.games.length === 1 ? ' disabled' : ''}>${icon('trash')}</button>
@@ -102,7 +101,7 @@ function collect() {
   if (state.step === 2) state.levels = all('[data-level]').map((row, i) => ({ ...state.levels[i], name: $('[data-f=name]', row).value.trim(), rating: $('[data-f=rating]', row).value }));
   if (state.step === 3) {
     state.games = all('[data-game]').map((box, gi) => ({
-      age: $('[data-g=age]', box).value, levelKey: $('[data-g=levelKey]', box).value, gender: $('[data-g=gender]', box).value,
+      age: $('[data-g=age]', box).value.trim(), levelKey: $('[data-g=levelKey]', box).value, gender: $('[data-g=gender]', box).value,
       pay: all(`[data-pay^="${gi}:"]`).map((row) => ({ refs: Number($('[data-p=refs]', row).value), amounts: all('[data-amt]', row).map((i) => i.value.trim()) })),
     }));
   }
@@ -133,7 +132,8 @@ function check() {
   if (state.step === 3) {
     const seen = new Set();
     for (const [gi, g] of state.games.entries()) {
-      if (!g.age) return `Game ${gi + 1} needs an age.`;
+      const age = Number(g.age);
+      if (!g.age || !Number.isInteger(age) || age < 4 || age > 23) return `Game ${gi + 1} needs an age between 4 and 23 (for U13, type 13).`;
       const key = `${g.age}|${g.levelKey}|${g.gender}`;
       if (seen.has(key)) return `${gameLabel(g)} is listed twice. Change the age, level or gender of one of them.`;
       seen.add(key);
@@ -209,7 +209,7 @@ async function main() {
   // Choosing a different number of referees changes how many pay boxes the row has; changing the age, level or gender updates the game's heading.
   form.addEventListener('change', (event) => {
     const select = event.target.closest('[data-p], [data-g]');
-    if (!select) return;
+    if (!select || select.dataset.g === 'age') return; // typing an age needs no redraw
     const box = select.closest('[data-game]');
     const gi = Number(box.dataset.game);
     const pi = select.closest('[data-pay]') ? Number(select.closest('[data-pay]').dataset.pay.split(':')[1]) : null;
