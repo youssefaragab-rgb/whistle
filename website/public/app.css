@@ -738,3 +738,5 @@ dialog.confirm::backdrop { background: color-mix(in srgb, var(--nav) 55%, transp
 .pay-rows { display: grid; gap: var(--space-2); }
 .pay-rows[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .game-toggle .icon { transition: none; } }
+.step-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-pill); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.step-link:hover { background: var(--surface-300); }

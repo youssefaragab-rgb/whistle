@@ -57,7 +57,7 @@ const payRow = (g, p, gi, pi) => {
 const payGame = (g, gi) => `<section class="pay-game${g.gender ? ' is-gender' : ''}${g.open ? '' : ' is-collapsed'}" data-game="${gi}" aria-label="Game ${gi + 1}: ${esc(gameLabel(g))}">
   <div class="game-head">
     <button type="button" class="btn btn-ghost btn-icon game-toggle" data-game-toggle="${gi}" aria-expanded="${g.open}" aria-controls="pay-rows-${gi}" title="${g.open ? 'Collapse' : 'Expand'} this game" aria-label="${g.open ? 'Collapse' : 'Expand'} game ${gi + 1}, ${esc(gameLabel(g))}">${icon('chev')}</button>
-    <label class="inline-field age-field"><span>Age U</span><input data-g="age" type="number" inputmode="numeric" min="4" max="23" placeholder="13" aria-label="Age, game ${gi + 1}" value="${esc(g.age)}"></label>
+    <label class="inline-field age-field"><span>Age U</span><input data-g="age" type="number" inputmode="numeric" min="4" max="23" aria-label="Age, game ${gi + 1}" value="${esc(g.age)}"></label>
     <label class="inline-field level-field"><span>Level</span><select data-g="levelKey" aria-label="Level, game ${gi + 1}">${state.levels.map((l) => `<option value="${l.key}"${l.key === g.levelKey ? ' selected' : ''}>${esc(l.name)} (${l.rating})</option>`).join('')}</select></label>
     <label class="inline-field gender-field"><span>Gender</span><select data-g="gender" aria-label="Gender, game ${gi + 1}">${GENDER_LIST.map(([v, t]) => `<option value="${v}"${g.gender === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
     <button type="button" class="btn btn-secondary btn-small" data-pay-add="${gi}"${freshRefs(g) ? '' : ' disabled'}>${icon('plus')}New pay scale</button>
@@ -87,15 +87,41 @@ const PANES = [
 ];
 
 function draw(focus) {
-  $('#steps').innerHTML = STEPS.map((label, i) => `<li${i === state.step ? ' aria-current="step"' : ''} class="${i < state.step ? 'is-done' : ''}"><span class="step-n">${i + 1}</span>${label}</li>`).join('');
+  // While creating, the steps are only a progress marker: each one must be finished with Next. While editing, every step can be clicked.
+  $('#steps').innerHTML = STEPS.map((label, i) => {
+    const inner = `<span class="step-n">${i + 1}</span>${label}`;
+    return `<li${i === state.step ? ' aria-current="step"' : ''} class="${i < state.step || state.editId ? 'is-done' : ''}">${state.editId ? `<button type="button" class="step-link" data-goto="${i}"${i === state.step ? ' aria-current="step"' : ''}>${inner}</button>` : inner}</li>`;
+  }).join('');
   const last = state.step === STEPS.length - 1;
   $('#wizard').innerHTML = `${PANES[state.step]()}
     <p class="error" id="form-error" role="alert">${esc(state.error)}</p>
     <div class="row wizard-actions">${state.step ? '<button type="button" class="btn btn-secondary" id="back">Back</button>' : '<a class="btn btn-ghost" href="/organizations">Cancel</a>'}
-      <button type="submit" class="btn btn-cta">${last ? (state.editId ? 'Save changes' : 'Save organization') : 'Next'}</button></div>`;
+      <span class="row">${state.editId && !last ? '<button type="button" class="btn btn-cta" id="save-now">Save changes</button>' : ''}
+      <button type="submit" class="btn ${state.editId && !last ? 'btn-secondary' : 'btn-cta'}">${last ? (state.editId ? 'Save changes' : 'Save organization') : 'Next'}</button></span></div>`;
   state.error = '';
   const target = focus ? $(focus) : $('#wizard input, #wizard select');
   if (target) target.focus();
+}
+
+// Moves to a step, getting its screen ready.
+function enterStep(i) {
+  state.step = i;
+  if (i === 2 && !state.levels.length) state.levels.push(blankLevel());
+  if (i === 3) preparePay();
+}
+
+// Editing only: checks every page (so a change on one page cannot break another) and saves. A page with a problem is opened.
+async function saveEverything() {
+  collect();
+  if (state.step === 3 || state.games.length) preparePay();
+  const here = state.step;
+  for (let i = 0; i < STEPS.length; i++) {
+    state.step = i;
+    const problem = check();
+    if (problem) { enterStep(i); state.error = problem; return draw(); }
+  }
+  state.step = here;
+  await save();
 }
 
 // Copies what is typed on the current screen into `state`.
@@ -203,13 +229,24 @@ async function main() {
     collect();
     state.error = check();
     if (state.error) return draw();
-    if (state.step < STEPS.length - 1) {
-      state.step += 1;
-      if (state.step === 2 && !state.levels.length) state.levels.push(blankLevel());
-      if (state.step === 3) preparePay();
-      return draw();
-    }
+    if (state.step < STEPS.length - 1) { enterStep(state.step + 1); return draw(); }
+    if (state.editId) return saveEverything();
     await save();
+  });
+  // Editing: click a step to go to it. The basics must be valid first, because every other page depends on the crew size.
+  $('#steps').addEventListener('click', (event) => {
+    const link = event.target.closest('[data-goto]');
+    if (!link || !state.editId) return;
+    const to = Number(link.dataset.goto);
+    collect();
+    if (to === state.step) return;
+    const here = state.step;
+    state.step = 0;
+    const problem = to > 0 ? check() : '';
+    state.step = here;
+    if (problem) { enterStep(0); state.error = problem; return draw(); }
+    enterStep(to);
+    draw();
   });
   // Choosing a different number of referees changes how many pay boxes the row has; changing the age, level or gender updates the game's heading.
   form.addEventListener('change', (event) => {
@@ -224,7 +261,8 @@ async function main() {
     draw(where);
   });
   form.addEventListener('click', (event) => {
-    if (event.target.closest('#back')) { collect(); state.error = ''; state.step -= 1; return draw(); }
+    if (event.target.closest('#back')) { collect(); state.error = ''; enterStep(state.step - 1); return draw(); }
+    if (event.target.closest('#save-now')) return saveEverything();
     if (event.target.closest('#add-level')) { collect(); state.levels.push(blankLevel()); draw(); return all('[data-f=name]').pop().focus(); }
     const copy = event.target.closest('[data-duplicate]');
     if (copy) {
