@@ -253,6 +253,18 @@ const MIGRATIONS = [
      rating INTEGER NOT NULL CHECK (rating BETWEEN 150 AND 400 AND rating % 50 = 0)
    );
    CREATE INDEX levels_by_org ON levels (organization_id);`,
+  // 21: what each level pays, per position. A level has pay rows: one for each number of referees on the game (and optionally one for a single
+  // gender, where '' means all). cents is what one referee in that position is paid for a game.
+  `CREATE TABLE pay_rates (
+     level_id INTEGER NOT NULL REFERENCES levels(id) ON DELETE CASCADE,
+     organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     gender TEXT NOT NULL DEFAULT '' CHECK (gender IN ('', 'male', 'female', 'coed')),
+     crew_size INTEGER NOT NULL,
+     slot INTEGER NOT NULL,
+     cents INTEGER NOT NULL CHECK (cents >= 0),
+     PRIMARY KEY (level_id, gender, crew_size, slot)
+   );`,
 ];
 
 function open(file) {

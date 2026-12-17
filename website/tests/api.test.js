@@ -2217,11 +2217,13 @@ test('organizations and their levels: assignors add them, checks apply, another 
   const w = await world();
   const crews = [['Referee'], ['Referee', 'Assistant 1'], ['Referee', 'Assistant 1', 'Assistant 2'], ['Referee', 'Assistant 1', 'Assistant 2', 'Fourth']];
   const good = { name: 'Valley Club', maxReferees: 4, crews, levels: [
-    { name: 'MLS Next', rating: 150 },
-    { name: 'Rec', rating: 350 }] };
+    { name: 'MLS Next', rating: 150, pay: [{ gender: '', referees: 1, amounts: [6000] }, { gender: '', referees: 3, amounts: [6000, 4000, 4000] }, { gender: 'female', referees: 3, amounts: [6500, 4500, 4500] }] },
+    { name: 'Rec', rating: 350, pay: [{ gender: '', referees: 2, amounts: [3500, 2500] }] }] };
   const made = await w.boss.post('/api/organizations', good);
   assert.equal(made.status, 201);
   assert.deepEqual(made.data.organizations[0].levels.map((l) => [l.name, l.rating]), [['MLS Next', 150], ['Rec', 350]]);
+  assert.deepEqual(made.data.organizations[0].levels[0].pay, [
+    { gender: '', referees: 1, amounts: [6000] }, { gender: '', referees: 3, amounts: [6000, 4000, 4000] }, { gender: 'female', referees: 3, amounts: [6500, 4500, 4500] }]);
   assert.equal(made.data.organizations[0].maxReferees, 4);
   assert.deepEqual(made.data.organizations[0].crews, crews);
   for (const bad of [{ ...good, name: '' }, { ...good, name: 'Other', maxReferees: 0 }, { ...good, name: 'Other', maxReferees: 11 },
@@ -2229,10 +2231,28 @@ test('organizations and their levels: assignors add them, checks apply, another 
     { ...good, name: 'Other', crews: [['Referee'], ['Referee', 'referee'], crews[2], crews[3]] }, { ...good, name: 'Other', crews: [[''], crews[1], crews[2], crews[3]] },
     { ...good, name: 'Other', levels: [] }, { ...good, name: 'Other', levels: [{ name: 'X', rating: 100 }] }, { ...good, name: 'Other', levels: [{ name: 'X', rating: 175 }] },
     { ...good, name: 'Other', levels: [{ name: 'X', rating: 450 }] }, { ...good, name: 'Other', levels: [{ name: '', rating: 200 }] },
-    { ...good, name: 'Other', levels: [{ name: 'X', rating: 200 }, { name: 'x', rating: 250 }] }]) {
+    { ...good, name: 'Other', levels: [{ name: 'X', rating: 200, pay: [{ referees: 1, amounts: [5000] }] }, { name: 'x', rating: 250, pay: [{ referees: 1, amounts: [5000] }] }] },
+    { ...good, name: 'Other', levels: [{ name: 'X', rating: 200 }] }, { ...good, name: 'Other', levels: [{ name: 'X', rating: 200, pay: [] }] },
+    { ...good, name: 'Other', levels: [{ name: 'X', rating: 200, pay: [{ referees: 5, amounts: [1, 2, 3, 4, 5] }] }] },
+    { ...good, name: 'Other', levels: [{ name: 'X', rating: 200, pay: [{ referees: 2, amounts: [5000] }] }] },
+    { ...good, name: 'Other', levels: [{ name: 'X', rating: 200, pay: [{ referees: 1, amounts: [-5] }] }] },
+    { ...good, name: 'Other', levels: [{ name: 'X', rating: 200, pay: [{ referees: 1, amounts: [5000] }, { gender: '', referees: 1, amounts: [4000] }] }] },
+    { ...good, name: 'Other', levels: [{ name: 'X', rating: 200, pay: [{ gender: 'robot', referees: 1, amounts: [5000] }] }] }]) {
     assert.equal((await w.boss.post('/api/organizations', bad)).status, 400, JSON.stringify(bad).slice(0, 60));
   }
   assert.equal((await w.boss.post('/api/organizations', { ...good, name: 'valley club' })).status, 409, 'same name');
+  // editing: levels keep their ids, new ones are added, missing ones go
+  const orgId = made.data.organizations[0].id;
+  const [mls] = made.data.organizations[0].levels;
+  const edited = await w.boss.put(`/api/organizations/${orgId}`, { ...good, name: 'Valley FC', levels: [{ id: mls.id, name: 'MLS Next', rating: 200, pay: [{ referees: 1, amounts: [7000] }] }, { name: 'New', rating: 300, pay: [{ referees: 2, amounts: [1000, 900] }] }] });
+  assert.equal(edited.status, 200);
+  const after = edited.data.organizations[0];
+  assert.equal(after.name, 'Valley FC');
+  assert.deepEqual(after.levels.map((l) => [l.name, l.rating, l.id === mls.id]), [['MLS Next', 200, true], ['New', 300, false]]);
+  assert.deepEqual(after.levels[0].pay, [{ gender: '', referees: 1, amounts: [7000] }]);
+  assert.equal((await w.boss.put(`/api/organizations/${orgId}`, { ...good, levels: [{ id: 999999, name: 'Rec', rating: 350, pay: [{ referees: 1, amounts: [1] }] }] })).status, 400, 'a level id that is not this organization\'s is refused');
+  assert.equal((await w.boss.put(`/api/organizations/${orgId}`, { ...good, levels: good.levels.map(({ name, rating, pay }) => ({ name, rating, pay })) })).status, 200, 'new levels without ids are fine');
+  assert.equal((await w.boss.put(`/api/organizations/999999`, good)).status, 404);
   assert.equal((await w.boss.get('/api/organizations')).data.organizations.length, 1, 'nothing half-saved');
   const alex = await w.login('alex@example.com');
   assert.equal((await alex.get('/api/organizations')).status, 403);
@@ -2242,6 +2262,8 @@ test('organizations and their levels: assignors add them, checks apply, another 
   const boss5 = await w.login('boss5@example.com');
   assert.deepEqual((await boss5.get('/api/organizations')).data.organizations, []);
   assert.equal((await boss5.del(`/api/organizations/${made.data.organizations[0].id}`)).status, 404);
+  assert.equal((await boss5.put(`/api/organizations/${made.data.organizations[0].id}`, good)).status, 404, 'another league cannot edit it');
+  assert.equal((await alex.put(`/api/organizations/${made.data.organizations[0].id}`, good)).status, 403);
   assert.equal((await boss5.post('/api/organizations', good)).status, 201, 'the same name is fine in another league');
   assert.equal((await w.boss.get('/api/organizations')).data.organizations.length, 1);
   assert.equal((await w.boss.del(`/api/organizations/${made.data.organizations[0].id}`)).status, 200);

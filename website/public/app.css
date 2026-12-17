@@ -701,3 +701,22 @@ dialog.confirm::backdrop { background: color-mix(in srgb, var(--nav) 55%, transp
 
 .levels-grid th:nth-child(2) { width: 140px; }
 .levels-grid th:nth-child(1) { width: auto; }
+
+/* Organizations list: one slim row each */
+.org-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.org-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+.org-main { flex: 1; min-width: 0; }
+.org-main h2 { margin: 0; font-size: 20px; }
+.org-main .caption { margin: 2px 0 0; }
+
+/* Organization pay step */
+.pay-level { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-200); }
+.pay-level h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0; }
+.pay-row { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-left: 5px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-100); }
+.pay-row.is-gender { border-left-color: var(--brand); background: color-mix(in srgb, var(--brand) 6%, var(--surface-100)); }
+.pay-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+.pay-head .field { min-width: 150px; }
+.pay-head .btn-icon { margin-left: auto; }
+.pay-amounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-2); }
+.pay-tag { display: inline-flex; align-items: center; min-height: 28px; padding: 0 var(--space-3); border-radius: var(--radius-pill); border: 1.5px solid var(--border-strong); font: 700 12px/1 var(--font-sans); color: var(--ink-muted); background: var(--surface-100); }
+.pay-tag.is-gender { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }

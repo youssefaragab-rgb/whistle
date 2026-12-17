@@ -13,6 +13,7 @@ const PAGES = {
   '/import': { file: 'import.html', role: 'assignor' },
   '/organizations': { file: 'organizations.html', role: 'assignor' },
   '/organizations/new': { file: 'organization-new.html', role: 'assignor' },
+  '/organizations/edit': { file: 'organization-new.html', role: 'assignor' },
   '/files': { file: 'files.html', role: 'assignor' },
   '/home': { file: 'home.html', role: 'referee' },
   '/availability': { file: 'availability.html', role: 'referee' },
