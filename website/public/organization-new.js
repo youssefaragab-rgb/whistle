@@ -11,8 +11,8 @@ const newKey = () => `n${++keyCount}`;
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
 const state = { step: 0, editId: null, name: '', max: '', crews: [], levels: [], games: [], error: '' };
 
-const dollars = (cents) => (cents / 100).toFixed(2);
-const toCents = (text) => (/^\$?\d{1,4}(\.\d{1,2})?$/.test(String(text).trim()) ? Math.round(Number(String(text).trim().replace('$', '')) * 100) : null);
+const dollars = (cents) => (cents === null ? '' : (cents / 100).toFixed(2));
+const toCents = (text) => (String(text).trim() === '' ? null : /^\$?\d{1,4}(\.\d{1,2})?$/.test(String(text).trim()) ? Math.round(Number(String(text).trim().replace('$', '')) * 100) : undefined);
 const plural = (n) => `${n} ${n === 1 ? 'referee' : 'referees'}`;
 const position = (size, slot) => (state.crews[size - 1] || [])[slot] || `Position ${slot + 1}`;
 
@@ -50,7 +50,7 @@ const payRow = (g, p, gi, pi) => {
   const taken = (n) => g.pay.some((q, k) => k !== pi && Number(q.refs) === n);
   return `<div class="pay-row" data-pay="${gi}:${pi}">
     <label class="inline-field refs-field"><span>Referees</span><select data-p="refs" aria-label="Referees on the game, ${esc(gameLabel(g))} pay row ${pi + 1}">${Array.from({ length: Number(state.max) }, (_, k) => k + 1).map((n) => `<option value="${n}"${n === refs ? ' selected' : ''}${taken(n) ? ' disabled' : ''}>${n}</option>`).join('')}</select></label>
-    ${Array.from({ length: refs }, (_, k) => `<label class="inline-field amt-field"><span>${esc(position(refs, k))} $</span><input data-amt="${k}" inputmode="decimal" placeholder="60.00" autocomplete="off" value="${esc(p.amounts[k] ?? '')}"></label>`).join('')}
+    ${Array.from({ length: refs }, (_, k) => `<label class="inline-field amt-field"><span>${esc(position(refs, k))} $</span><input data-amt="${k}" inputmode="decimal" autocomplete="off" value="${esc(p.amounts[k] ?? '')}"></label>`).join('')}
     ${tools('pay', `${gi}:${pi}`, `pay row ${pi + 1} of ${gameLabel(g)}`, g.pay.length === 1, !freshRefs(g))}
   </div>`;
 };
@@ -144,7 +144,7 @@ function check() {
       seen.add(key);
       for (const p of g.pay) {
         for (const [k, a] of p.amounts.entries()) {
-          if (toCents(a) === null) return (g.open = true, `${gameLabel(g)}, ${plural(p.refs)}: enter the pay for ${position(p.refs, k)} as dollars, like 60 or 60.50.`);
+          if (toCents(a) === undefined) return (g.open = true, `${gameLabel(g)}, ${plural(p.refs)}: enter the pay for ${position(p.refs, k)} as dollars, like 60 or 60.50, or leave it empty.`);
         }
       }
     }

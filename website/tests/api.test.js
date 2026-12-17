@@ -2229,6 +2229,10 @@ test('organizations and their levels: assignors add them, checks apply, another 
   assert.deepEqual(org.games[0].pay[1].amounts, [6000, 4000, 4000]);
   assert.equal(org.maxReferees, 4);
   assert.deepEqual(org.crews, crews);
+  const blanks = await w.boss.post('/api/organizations', { ...good, name: 'Blanks', games: [g(12, 'Rec', '', [{ referees: 3, amounts: [5000, null, null] }])] });
+  assert.equal(blanks.status, 201, 'a position can be left empty');
+  assert.deepEqual(blanks.data.organizations.find((o) => o.name === 'Blanks').games[0].pay[0].amounts, [5000, null, null], 'and stays empty, not zero');
+  assert.equal((await w.boss.del(`/api/organizations/${blanks.data.organizations.find((o) => o.name === 'Blanks').id}`)).status, 200);
   const okGame = g(12, 'Rec', '', [{ referees: 1, amounts: [5000] }]);
   const withGames = (games) => ({ ...good, name: 'Other', games });
   for (const bad of [{ ...good, name: '' }, { ...good, name: 'Other', maxReferees: 0 }, { ...good, name: 'Other', maxReferees: 11 },

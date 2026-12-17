@@ -1418,7 +1418,7 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
         if (seen.has(referees)) throw new HttpError(400, `${label} has two pay rows for ${referees} ${referees === 1 ? 'referee' : 'referees'}.`);
         seen.add(referees);
         if (!Array.isArray(row.amounts) || row.amounts.length !== referees) throw new HttpError(400, `A ${label} pay row for ${referees} ${referees === 1 ? 'referee needs 1 amount' : `referees needs ${referees} amounts`}.`);
-        return { referees, amounts: row.amounts.map((c) => whole(c, `A pay amount for ${label}`, { min: 0, max: 100000 })) };
+        return { referees, amounts: row.amounts.map((c) => (c === null || c === '' ? null : whole(c, `A pay amount for ${label}`, { min: 0, max: 100000 }))) };
       });
       return { age, level: level.name.toLowerCase(), gender, pay };
     });

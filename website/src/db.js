@@ -282,6 +282,21 @@ const MIGRATIONS = [
      SELECT level_id, organization_id, league_id, 0, gender, crew_size, slot, cents FROM pay_rates;
    DROP TABLE pay_rates;
    ALTER TABLE pay_rates_v2 RENAME TO pay_rates;`,
+  // 23: a position's pay can be left empty (null) until the assignor fills it in; nothing is assumed.
+  `CREATE TABLE pay_rates_v3 (
+     level_id INTEGER NOT NULL REFERENCES levels(id) ON DELETE CASCADE,
+     organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+     league_id INTEGER NOT NULL REFERENCES leagues(id),
+     age INTEGER NOT NULL DEFAULT 0,
+     gender TEXT NOT NULL DEFAULT '' CHECK (gender IN ('', 'male', 'female', 'coed')),
+     crew_size INTEGER NOT NULL,
+     slot INTEGER NOT NULL,
+     cents INTEGER CHECK (cents IS NULL OR cents >= 0),
+     PRIMARY KEY (level_id, age, gender, crew_size, slot)
+   );
+   INSERT INTO pay_rates_v3 SELECT level_id, organization_id, league_id, age, gender, crew_size, slot, cents FROM pay_rates;
+   DROP TABLE pay_rates;
+   ALTER TABLE pay_rates_v3 RENAME TO pay_rates;`,
 ];
 
 function open(file) {
