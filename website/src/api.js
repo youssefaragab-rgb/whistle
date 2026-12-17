@@ -1349,22 +1349,27 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     const divisions = db.prepare('SELECT id, organization_id, name, age, level, gender, period_type AS periodType, period_minutes AS periodMinutes, total_minutes AS totalMinutes FROM divisions WHERE league_id = ? ORDER BY age, name COLLATE NOCASE, id').all(leagueId);
     const levels = db.prepare('SELECT id, organization_id, name, rating FROM levels WHERE league_id = ? ORDER BY rating, name COLLATE NOCASE, id').all(leagueId);
     const positions = db.prepare('SELECT organization_id, crew_size, name FROM crew_positions WHERE league_id = ? ORDER BY crew_size, slot').all(leagueId);
-    const rates = db.prepare('SELECT level_id, gender, crew_size, cents FROM pay_rates WHERE league_id = ? ORDER BY gender, crew_size, slot').all(leagueId);
-    // The pay rows of one level: [{ gender: '' | male | female | coed, referees: 2, amounts: [cents for position 1, cents for position 2] }]
-    const payFor = (levelId) => {
-      const rows = [];
-      for (const r of rates.filter((x) => x.level_id === levelId)) {
-        let row = rows.find((x) => x.gender === r.gender && x.referees === r.crew_size);
-        if (!row) rows.push(row = { gender: r.gender, referees: r.crew_size, amounts: [] });
+    const rates = db.prepare('SELECT level_id, organization_id, age, gender, crew_size, cents FROM pay_rates WHERE league_id = ? ORDER BY age, gender, crew_size, slot').all(leagueId);
+    // The games an organization pays for: [{ age, levelId, level, gender: '' | male | female | coed, pay: [{ referees: 2, amounts: [cents for position 1, cents for position 2] }] }]
+    const gamesFor = (orgId, orgLevels) => {
+      const games = [];
+      for (const r of rates.filter((x) => x.organization_id === orgId)) {
+        let game = games.find((g) => g.age === r.age && g.levelId === r.level_id && g.gender === r.gender);
+        if (!game) games.push(game = { age: r.age, levelId: r.level_id, level: orgLevels.find((l) => l.id === r.level_id)?.name || '', gender: r.gender, pay: [] });
+        let row = game.pay.find((x) => x.referees === r.crew_size);
+        if (!row) game.pay.push(row = { referees: r.crew_size, amounts: [] });
         row.amounts.push(r.cents);
       }
-      return rows.sort((a, b) => GENDERS.indexOf(a.gender) - GENDERS.indexOf(b.gender) || a.referees - b.referees);
+      const rank = (g) => orgLevels.find((l) => l.id === g.levelId)?.rating || 0;
+      for (const g of games) g.pay.sort((a, b) => a.referees - b.referees);
+      return games.sort((a, b) => a.age - b.age || rank(a) - rank(b) || GENDERS.indexOf(a.gender) - GENDERS.indexOf(b.gender));
     };
     return db.prepare('SELECT id, name, max_referees AS maxReferees, created_at AS createdAt FROM organizations WHERE league_id = ? ORDER BY name COLLATE NOCASE').all(leagueId)
       .map((o) => ({ ...o,
         // crews[0] is the one-referee game, crews[1] the two-referee game, and so on (empty for organizations saved before positions existed)
         crews: Array.from({ length: positions.filter((p) => p.organization_id === o.id).at(-1)?.crew_size || 0 }, (_, i) => positions.filter((p) => p.organization_id === o.id && p.crew_size === i + 1).map((p) => p.name)),
-        levels: levels.filter((l) => l.organization_id === o.id).map(({ organization_id, ...l }) => ({ ...l, pay: payFor(l.id) })),
+        levels: levels.filter((l) => l.organization_id === o.id).map(({ organization_id, ...l }) => l),
+        games: gamesFor(o.id, levels.filter((l) => l.organization_id === o.id)),
         divisions: divisions.filter((d) => d.organization_id === o.id).map(({ organization_id, ...d }) => d) }));
   };
   // Checks everything an organization is saved with, and returns it cleaned up.
@@ -1385,26 +1390,39 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
       if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Each level needs a name and a number.');
       const rating = whole(raw.rating, 'Level number', { min: 150, max: 400 });
       if (rating % 50) throw new HttpError(400, 'A level number goes up in steps of 50: 150, 200, 250, 300, 350 or 400.');
-      const levelName = text(raw.name, 'Level name', { max: 60 });
-      if (!Array.isArray(raw.pay) || !raw.pay.length) throw new HttpError(400, `Set the pay for ${levelName}: add at least one pay row.`);
-      if (raw.pay.length > 40) throw new HttpError(400, `${levelName} can have at most 40 pay rows.`);
-      const seen = new Set();
-      const pay = raw.pay.map((row) => {
-        if (!row || typeof row !== 'object') throw new HttpError(400, `A pay row for ${levelName} is not valid.`);
-        const gender = row.gender === undefined || row.gender === null ? '' : row.gender;
-        if (gender !== '' && !GENDERS.includes(gender)) throw new HttpError(400, 'Gender must be all, male, female or coed.');
-        const referees = whole(row.referees, `Referees in a ${levelName} pay row`, { min: 1, max: maxReferees });
-        const key = `${gender}|${referees}`;
-        if (seen.has(key)) throw new HttpError(400, `${levelName} has two pay rows for ${referees} ${referees === 1 ? 'referee' : 'referees'}${gender ? ` (${gender})` : ''}.`);
-        seen.add(key);
-        if (!Array.isArray(row.amounts) || row.amounts.length !== referees) throw new HttpError(400, `A ${levelName} pay row for ${referees} ${referees === 1 ? 'referee needs 1 amount' : `referees needs ${referees} amounts`}.`);
-        return { gender, referees, amounts: row.amounts.map((c) => whole(c, `A pay amount for ${levelName}`, { min: 0, max: 100000 })) };
-      });
       const idValue = raw.id === undefined || raw.id === null ? null : whole(raw.id, 'Level', { min: 1, max: 1e12 });
-      return { id: idValue, name: levelName, rating, pay };
+      return { id: idValue, name: text(raw.name, 'Level name', { max: 60 }), rating };
     });
     if (new Set(levels.map((l) => l.name.toLowerCase())).size !== levels.length) throw new HttpError(400, 'Two levels have the same name.');
-    return { name, maxReferees, crews, levels };
+    // The games that are paid: an age, a level (by name) and a gender, each with pay rows for the number of referees on the game.
+    if (!Array.isArray(body.games) || !body.games.length) throw new HttpError(400, 'Set the pay for at least one game.');
+    if (body.games.length > 200) throw new HttpError(400, 'An organization can have at most 200 games with pay.');
+    const seenGames = new Set();
+    const games = body.games.map((raw) => {
+      if (!raw || typeof raw !== 'object') throw new HttpError(400, 'A game with pay is not valid.');
+      const age = whole(raw.age, 'Age', { min: 4, max: 23 });
+      const level = levels.find((l) => l.name.toLowerCase() === String(raw.level || '').trim().toLowerCase());
+      if (!level) throw new HttpError(400, `Choose one of the levels for the U${age} game.`);
+      const gender = raw.gender === undefined || raw.gender === null ? '' : raw.gender;
+      if (gender !== '' && !GENDERS.includes(gender)) throw new HttpError(400, 'Gender must be all, male, female or coed.');
+      const label = `U${age} ${level.name}${gender ? ` (${gender})` : ''}`;
+      const key = `${age}|${level.name.toLowerCase()}|${gender}`;
+      if (seenGames.has(key)) throw new HttpError(400, `${label} is listed twice.`);
+      seenGames.add(key);
+      if (!Array.isArray(raw.pay) || !raw.pay.length) throw new HttpError(400, `Add at least one pay row for ${label}.`);
+      if (raw.pay.length > maxReferees) throw new HttpError(400, `${label} has more pay rows than the most referees on a game.`);
+      const seen = new Set();
+      const pay = raw.pay.map((row) => {
+        if (!row || typeof row !== 'object') throw new HttpError(400, `A pay row for ${label} is not valid.`);
+        const referees = whole(row.referees, `Referees in a ${label} pay row`, { min: 1, max: maxReferees });
+        if (seen.has(referees)) throw new HttpError(400, `${label} has two pay rows for ${referees} ${referees === 1 ? 'referee' : 'referees'}.`);
+        seen.add(referees);
+        if (!Array.isArray(row.amounts) || row.amounts.length !== referees) throw new HttpError(400, `A ${label} pay row for ${referees} ${referees === 1 ? 'referee needs 1 amount' : `referees needs ${referees} amounts`}.`);
+        return { referees, amounts: row.amounts.map((c) => whole(c, `A pay amount for ${label}`, { min: 0, max: 100000 })) };
+      });
+      return { age, level: level.name.toLowerCase(), gender, pay };
+    });
+    return { name, maxReferees, crews, levels, games };
   };
   // Writes crews, levels and pay for an organization. Levels that already exist keep their id so anything pointing at them keeps working.
   const writeOrganization = (orgId, leagueId, f) => {
@@ -1413,14 +1431,16 @@ function createApi({ db, config, mail, geocoder = offGeocoder(), now = () => Dat
     f.crews.forEach((names, i) => names.forEach((n, slot) => place.run(orgId, leagueId, i + 1, slot + 1, n)));
     const keep = new Set(f.levels.map((l) => l.id).filter(Boolean));
     for (const old of db.prepare('SELECT id FROM levels WHERE organization_id = ?').all(orgId)) if (!keep.has(old.id)) db.prepare('DELETE FROM levels WHERE id = ?').run(old.id);
-    const pay = db.prepare('INSERT INTO pay_rates (level_id, organization_id, league_id, gender, crew_size, slot, cents) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const levelIds = new Map();
     for (const l of f.levels) {
       let levelId = l.id;
       if (levelId) db.prepare('UPDATE levels SET name = ?, rating = ? WHERE id = ?').run(l.name, l.rating, levelId);
       else levelId = Number(db.prepare('INSERT INTO levels (organization_id, league_id, name, rating) VALUES (?, ?, ?, ?)').run(orgId, leagueId, l.name, l.rating).lastInsertRowid);
-      db.prepare('DELETE FROM pay_rates WHERE level_id = ?').run(levelId);
-      for (const row of l.pay) row.amounts.forEach((cents, slot) => pay.run(levelId, orgId, leagueId, row.gender, row.referees, slot + 1, cents));
+      levelIds.set(l.name.toLowerCase(), levelId);
     }
+    db.prepare('DELETE FROM pay_rates WHERE organization_id = ?').run(orgId);
+    const pay = db.prepare('INSERT INTO pay_rates (level_id, organization_id, league_id, age, gender, crew_size, slot, cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const g of f.games) for (const row of g.pay) row.amounts.forEach((cents, slot) => pay.run(levelIds.get(g.level), orgId, leagueId, g.age, g.gender, row.referees, slot + 1, cents));
   };
   const organizationInLeague = (orgId, leagueId) => {
     const found = db.prepare('SELECT id FROM organizations WHERE id = ? AND league_id = ?').get(id(orgId), leagueId);

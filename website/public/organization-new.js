@@ -5,9 +5,12 @@ const STEPS = ['Basics', 'Positions', 'Levels', 'Pay'];
 const HINTS = ['Referee', 'Assistant 1', 'Assistant 2', 'Fourth official', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'];
 const RATINGS_LIST = [150, 200, 250, 300, 350, 400];
 const GENDER_LIST = [['', 'All'], ['male', 'Male'], ['female', 'Female'], ['coed', 'Coed']];
-const GENDER_TAG = { '': 'All games', male: 'Male only', female: 'Female only', coed: 'Coed only' };
+const GENDER_TAG = { '': 'All', male: 'Male', female: 'Female', coed: 'Coed' };
+const AGES = Array.from({ length: 20 }, (_, i) => i + 4);
+let keyCount = 0;
+const newKey = () => `n${++keyCount}`;
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
-const state = { step: 0, editId: null, name: '', max: '', crews: [], levels: [], error: '' };
+const state = { step: 0, editId: null, name: '', max: '', crews: [], levels: [], games: [], error: '' };
 
 const dollars = (cents) => (cents / 100).toFixed(2);
 const toCents = (text) => (/^\$?\d{1,4}(\.\d{1,2})?$/.test(String(text).trim()) ? Math.round(Number(String(text).trim().replace('$', '')) * 100) : null);
@@ -22,7 +25,7 @@ const crewRow = (size) => `<fieldset class="crew-row">
 </fieldset>`;
 
 /* ---------- step 3: levels ---------- */
-const blankLevel = () => ({ id: null, name: '', rating: '', pay: [] });
+const blankLevel = () => ({ id: null, key: newKey(), name: '', rating: '' });
 // One row per level, like a spreadsheet: a name and a number from 150 (hardest games) to 400 (easiest).
 const levelRow = (l, i) => `<tr data-level="${i}">
   <td><input class="input" data-f="name" aria-label="Level name, row ${i + 1}" maxlength="60" placeholder="MLS Next" autocomplete="off" value="${esc(l.name)}"></td>
@@ -32,33 +35,33 @@ const levelRow = (l, i) => `<tr data-level="${i}">
 </tr>`;
 
 /* ---------- step 4: pay ---------- */
-// The first pay row that is not taken yet: all genders at 1 referee, then 2, ... then the same for each single gender.
-function freshPay(level) {
-  const max = Number(state.max);
-  for (const [gender] of GENDER_LIST) {
-    for (let refs = 1; refs <= max; refs++) {
-      if (!level.pay.some((p) => p.gender === gender && Number(p.refs) === refs)) return { gender, refs, amounts: Array(refs).fill('') };
-    }
-  }
-  return null;
-}
-const payRow = (level, p, li, pi) => {
+// A "game" here is an age, a level and a gender. Each game has pay rows: one for each number of referees on the game.
+const levelOf = (key) => state.levels.find((l) => l.key === key);
+const gameLabel = (g) => `${g.age ? `U${g.age}` : 'Age?'} ${levelOf(g.levelKey)?.name || ''}${g.gender ? ` · ${GENDER_TAG[g.gender]}` : ''}`.trim();
+const blankGame = () => ({ age: '', levelKey: state.levels[0]?.key, gender: '', pay: [{ refs: 1, amounts: [''] }] });
+// The next number of referees this game has no pay row for (or null when every number is used).
+const freshRefs = (g) => Array.from({ length: Number(state.max) }, (_, k) => k + 1).find((n) => !g.pay.some((p) => Number(p.refs) === n)) ?? null;
+
+const payRow = (g, p, gi, pi) => {
   const refs = Number(p.refs);
-  const taken = (gender, n) => level.pay.some((q, k) => k !== pi && q.gender === gender && Number(q.refs) === n);
-  return `<div class="pay-row${p.gender ? ' is-gender' : ''}" data-pay="${li}:${pi}">
+  const taken = (n) => g.pay.some((q, k) => k !== pi && Number(q.refs) === n);
+  return `<div class="pay-row" data-pay="${gi}:${pi}">
     <div class="pay-head">
-      <label class="field">Gender<select class="input" data-p="gender" aria-label="Gender, ${esc(level.name)} pay row ${pi + 1}">${GENDER_LIST.map(([v, t]) => `<option value="${v}"${p.gender === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-      <label class="field">Referees on the game<select class="input" data-p="refs" aria-label="Referees on the game, ${esc(level.name)} pay row ${pi + 1}">${Array.from({ length: Number(state.max) }, (_, k) => k + 1).map((n) => `<option value="${n}"${n === refs ? ' selected' : ''}${taken(p.gender, n) ? ' disabled' : ''}>${n}</option>`).join('')}</select></label>
-      <span class="pay-tag${p.gender ? ' is-gender' : ''}">${GENDER_TAG[p.gender]}</span>
-      <button type="button" class="btn btn-ghost btn-icon" data-pay-remove="${li}:${pi}" title="Delete this pay row" aria-label="Delete ${esc(level.name)} pay row ${pi + 1}"${level.pay.length === 1 ? ' disabled' : ''}>${icon('trash')}</button>
+      <label class="field">Referees on the game<select class="input" data-p="refs" aria-label="Referees on the game, ${esc(gameLabel(g))} pay row ${pi + 1}">${Array.from({ length: Number(state.max) }, (_, k) => k + 1).map((n) => `<option value="${n}"${n === refs ? ' selected' : ''}${taken(n) ? ' disabled' : ''}>${n}</option>`).join('')}</select></label>
+      <button type="button" class="btn btn-ghost btn-icon" data-pay-remove="${gi}:${pi}" title="Delete this pay row" aria-label="Delete pay row ${pi + 1} of ${esc(gameLabel(g))}"${g.pay.length === 1 ? ' disabled' : ''}>${icon('trash')}</button>
     </div>
     <div class="pay-amounts">${Array.from({ length: refs }, (_, k) => `<label class="field">${esc(position(refs, k))} ($)<input class="input" data-amt="${k}" inputmode="decimal" placeholder="60.00" autocomplete="off" value="${esc(p.amounts[k] ?? '')}"></label>`).join('')}</div>
   </div>`;
 };
-const payLevel = (l, li) => `<section class="pay-level" aria-label="${esc(l.name)} pay">
-  <h3>${esc(l.name)} <span class="pay-tag">${l.rating}</span></h3>
-  ${l.pay.map((p, pi) => payRow(l, p, li, pi)).join('')}
-  <div><button type="button" class="btn btn-secondary" data-pay-add="${li}"${freshPay(l) ? '' : ' disabled'}>${icon('plus')}New pay scale</button></div>
+const payGame = (g, gi) => `<section class="pay-game${g.gender ? ' is-gender' : ''}" data-game="${gi}" aria-label="Game ${gi + 1}: ${esc(gameLabel(g))}">
+  <div class="pay-head game-head">
+    <label class="field">Age<select class="input" data-g="age" aria-label="Age, game ${gi + 1}"><option value="">Choose</option>${AGES.map((a) => `<option value="${a}"${String(g.age) === String(a) ? ' selected' : ''}>U${a}</option>`).join('')}</select></label>
+    <label class="field">Level<select class="input" data-g="levelKey" aria-label="Level, game ${gi + 1}">${state.levels.map((l) => `<option value="${l.key}"${l.key === g.levelKey ? ' selected' : ''}>${esc(l.name)} (${l.rating})</option>`).join('')}</select></label>
+    <label class="field">Gender<select class="input" data-g="gender" aria-label="Gender, game ${gi + 1}">${GENDER_LIST.map(([v, t]) => `<option value="${v}"${g.gender === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+    <button type="button" class="btn btn-ghost btn-icon" data-game-remove="${gi}" title="Delete this game" aria-label="Delete game ${gi + 1}, ${esc(gameLabel(g))}"${state.games.length === 1 ? ' disabled' : ''}>${icon('trash')}</button>
+  </div>
+  ${g.pay.map((p, pi) => payRow(g, p, gi, pi)).join('')}
+  <div><button type="button" class="btn btn-secondary" data-pay-add="${gi}"${freshRefs(g) ? '' : ' disabled'}>${icon('plus')}New pay scale</button></div>
 </section>`;
 
 const PANES = [
@@ -75,8 +78,9 @@ const PANES = [
     <tbody>${state.levels.map(levelRow).join('')}</tbody></table></div>
     <div><button type="button" class="btn btn-secondary" id="add-level">${icon('plus')}Add new level</button></div>`,
   () => `<h2>Pay</h2>
-    <p class="muted">What each referee is paid for one game, level by level. Add a pay scale for each number of referees on the game: a game with 1 referee has one box, a game with 3 has three, named after the positions you set. Leave the gender on <strong>All</strong> unless boys and girls games pay differently. Then add a separate scale for that gender. It is marked clearly.</p>
-    ${state.levels.map(payLevel).join('')}`,
+    <p class="muted">Each block is one game: an <strong>age</strong>, then a <strong>level</strong>, then a <strong>gender</strong> (leave it on All unless boys and girls games pay differently). Under it, add a pay scale for each number of referees on that game: 1 referee gets one box, 3 referees get three, named after your positions. <strong>New pay scale</strong> adds a row to the same game. <strong>New game</strong> starts another age, level and gender.</p>
+    ${state.games.map(payGame).join('')}
+    <div><button type="button" class="btn btn-secondary" id="add-game">${icon('plus')}New game</button></div>`,
 ];
 
 function draw(focus) {
@@ -97,9 +101,10 @@ function collect() {
   if (state.step === 1) all('[data-crew]').forEach((i) => { (state.crews[Number(i.dataset.crew)] ||= [])[Number(i.dataset.slot)] = i.value.trim(); });
   if (state.step === 2) state.levels = all('[data-level]').map((row, i) => ({ ...state.levels[i], name: $('[data-f=name]', row).value.trim(), rating: $('[data-f=rating]', row).value }));
   if (state.step === 3) {
-    state.levels.forEach((l, li) => {
-      l.pay = all(`[data-pay^="${li}:"]`).map((row) => ({ gender: $('[data-p=gender]', row).value, refs: Number($('[data-p=refs]', row).value), amounts: all('[data-amt]', row).map((i) => i.value.trim()) }));
-    });
+    state.games = all('[data-game]').map((box, gi) => ({
+      age: $('[data-g=age]', box).value, levelKey: $('[data-g=levelKey]', box).value, gender: $('[data-g=gender]', box).value,
+      pay: all(`[data-pay^="${gi}:"]`).map((row) => ({ refs: Number($('[data-p=refs]', row).value), amounts: all('[data-amt]', row).map((i) => i.value.trim()) })),
+    }));
   }
 }
 
@@ -126,14 +131,15 @@ function check() {
     }
   }
   if (state.step === 3) {
-    for (const l of state.levels) {
-      const seen = new Set();
-      for (const p of l.pay) {
-        const key = `${p.gender}|${p.refs}`;
-        if (seen.has(key)) return `${l.name} has two pay rows for ${plural(p.refs)} (${GENDER_TAG[p.gender].toLowerCase()}). Change one of them.`;
-        seen.add(key);
+    const seen = new Set();
+    for (const [gi, g] of state.games.entries()) {
+      if (!g.age) return `Game ${gi + 1} needs an age.`;
+      const key = `${g.age}|${g.levelKey}|${g.gender}`;
+      if (seen.has(key)) return `${gameLabel(g)} is listed twice. Change the age, level or gender of one of them.`;
+      seen.add(key);
+      for (const p of g.pay) {
         for (const [k, a] of p.amounts.entries()) {
-          if (toCents(a) === null) return `${l.name}, ${plural(p.refs)}: enter the pay for ${position(p.refs, k)} as dollars, like 60 or 60.50.`;
+          if (toCents(a) === null) return `${gameLabel(g)}, ${plural(p.refs)}: enter the pay for ${position(p.refs, k)} as dollars, like 60 or 60.50.`;
         }
       }
     }
@@ -144,20 +150,20 @@ function check() {
 // Getting ready to show the pay step: every level gets a first pay row, and rows are trimmed to the crew sizes that exist.
 function preparePay() {
   const max = Number(state.max);
-  for (const l of state.levels) {
-    l.pay = l.pay.filter((p) => p.refs >= 1 && p.refs <= max).map((p) => ({ ...p, amounts: Array.from({ length: p.refs }, (_, k) => p.amounts[k] ?? '') }));
-    if (!l.pay.length) l.pay.push(freshPay(l));
+  state.games = state.games.filter((g) => levelOf(g.levelKey));
+  for (const g of state.games) {
+    g.pay = g.pay.filter((p) => p.refs >= 1 && p.refs <= max).map((p) => ({ ...p, amounts: Array.from({ length: p.refs }, (_, k) => p.amounts[k] ?? '') }));
+    if (!g.pay.length) g.pay.push({ refs: 1, amounts: [''] });
   }
+  if (!state.games.length) state.games.push(blankGame());
 }
 
 async function save() {
   const max = Number(state.max);
   const crews = Array.from({ length: max }, (_, i) => Array.from({ length: i + 1 }, (_, k) => state.crews[i][k]));
-  const levels = state.levels.map((l) => ({
-    ...(l.id ? { id: l.id } : {}), name: l.name, rating: Number(l.rating),
-    pay: l.pay.map((p) => ({ gender: p.gender, referees: p.refs, amounts: p.amounts.map(toCents) })),
-  }));
-  const body = { name: state.name, maxReferees: max, crews, levels };
+  const levels = state.levels.map((l) => ({ ...(l.id ? { id: l.id } : {}), name: l.name, rating: Number(l.rating) }));
+  const games = state.games.map((g) => ({ age: Number(g.age), level: levelOf(g.levelKey).name, gender: g.gender, pay: g.pay.map((p) => ({ referees: p.refs, amounts: p.amounts.map(toCents) })) }));
+  const body = { name: state.name, maxReferees: max, crews, levels, games };
   await busy($('[type=submit]'), async () => {
     try {
       if (state.editId) await api.put(`/api/organizations/${state.editId}`, body); else await api.post('/api/organizations', body);
@@ -175,7 +181,8 @@ async function load(editId) {
   state.name = org.name;
   state.max = org.maxReferees <= 10 ? String(org.maxReferees) : '';
   state.crews = org.crews.map((row) => [...row]);
-  state.levels = org.levels.map((l) => ({ id: l.id, name: l.name, rating: String(l.rating), pay: l.pay.map((p) => ({ gender: p.gender, refs: p.referees, amounts: p.amounts.map(dollars) })) }));
+  state.levels = org.levels.map((l) => ({ id: l.id, key: `id${l.id}`, name: l.name, rating: String(l.rating) }));
+  state.games = org.games.map((g) => ({ age: g.age ? String(g.age) : '', levelKey: `id${g.levelId}`, gender: g.gender, pay: g.pay.map((p) => ({ refs: p.referees, amounts: p.amounts.map(dollars) })) }));
   document.title = 'Whistle · Edit organization';
   $('h1').textContent = 'Edit organization';
 }
@@ -199,16 +206,17 @@ async function main() {
     }
     await save();
   });
-  // Choosing a different number of referees changes how many pay boxes the row has; a gender change updates the row's tag.
+  // Choosing a different number of referees changes how many pay boxes the row has; changing the age, level or gender updates the game's heading.
   form.addEventListener('change', (event) => {
-    const select = event.target.closest('[data-p]');
+    const select = event.target.closest('[data-p], [data-g]');
     if (!select) return;
-    const row = select.closest('[data-pay]');
-    const [li, pi] = row.dataset.pay.split(':').map(Number);
+    const box = select.closest('[data-game]');
+    const gi = Number(box.dataset.game);
+    const pi = select.closest('[data-pay]') ? Number(select.closest('[data-pay]').dataset.pay.split(':')[1]) : null;
     collect();
-    const p = state.levels[li].pay[pi];
-    p.amounts = Array.from({ length: p.refs }, (_, k) => p.amounts[k] ?? '');
-    draw(`[data-pay="${li}:${pi}"] [data-p=${select.dataset.p}]`);
+    if (pi !== null) { const p = state.games[gi].pay[pi]; p.amounts = Array.from({ length: p.refs }, (_, k) => p.amounts[k] ?? ''); }
+    const where = pi !== null ? `[data-pay="${gi}:${pi}"] [data-p=${select.dataset.p}]` : `[data-game="${gi}"] [data-g=${select.dataset.g}]`;
+    draw(where);
   });
   form.addEventListener('click', (event) => {
     if (event.target.closest('#back')) { collect(); state.error = ''; state.step -= 1; return draw(); }
@@ -216,22 +224,25 @@ async function main() {
     const copy = event.target.closest('[data-duplicate]');
     if (copy) {
       collect(); const at = Number(copy.dataset.duplicate);
-      state.levels.splice(at + 1, 0, { ...state.levels[at], id: null, pay: state.levels[at].pay.map((p) => ({ ...p, amounts: [...p.amounts] })) });
+      state.levels.splice(at + 1, 0, { ...state.levels[at], id: null, key: newKey() });
       draw(); return all('[data-f=name]')[at + 1].focus();
     }
     const remove = event.target.closest('[data-remove]');
     if (remove) { collect(); const at = Number(remove.dataset.remove); state.levels.splice(at, 1); return draw(`[data-level="${Math.min(at, state.levels.length - 1)}"] [data-remove]`); }
+    if (event.target.closest('#add-game')) { collect(); state.games.push(blankGame()); draw(); return all('[data-g=age]').pop().focus(); }
+    const dropGame = event.target.closest('[data-game-remove]');
+    if (dropGame) { collect(); state.games.splice(Number(dropGame.dataset.gameRemove), 1); return draw('#add-game'); }
     const add = event.target.closest('[data-pay-add]');
     if (add) {
-      collect(); const li = Number(add.dataset.payAdd); const next = freshPay(state.levels[li]);
-      if (next) state.levels[li].pay.push(next);
-      draw(); return all(`[data-pay^="${li}:"]`).pop().querySelector('[data-amt]').focus();
+      collect(); const gi = Number(add.dataset.payAdd); const refs = freshRefs(state.games[gi]);
+      if (refs) state.games[gi].pay.push({ refs, amounts: Array(refs).fill('') });
+      draw(); return all(`[data-pay^="${gi}:"]`).pop().querySelector('[data-amt]').focus();
     }
     const del = event.target.closest('[data-pay-remove]');
     if (del) {
-      collect(); const [li, pi] = del.dataset.payRemove.split(':').map(Number);
-      state.levels[li].pay.splice(pi, 1);
-      draw(`[data-pay-add="${li}"]`);
+      collect(); const [gi, pi] = del.dataset.payRemove.split(':').map(Number);
+      state.games[gi].pay.splice(pi, 1);
+      draw(`[data-pay-add="${gi}"]`);
     }
   });
 }
